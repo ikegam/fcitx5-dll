@@ -113,7 +113,7 @@ FCITX_CONFIGURATION(
         this, "ModeInfoDuration",
         _("How long to show the input mode after it changes (ms, 0 to "
           "disable)"),
-        2500, IntConstrain(0, 10000)};
+        1250, IntConstrain(0, 10000)};
     Option<int, IntConstrain> userWeight{
         this, "UserModelWeight",
         _("Weight of learned text against the base model"), 4,

@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DLL 入力メソッド</title>
+<meta name="description" content="DLL は SKK の次の入力メソッド。SKK の操作はそのままに、変換候補を文脈で選びます。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;700;900&family=JetBrains+Mono:wght@500;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE  quiet confidence of a tool made by and for people who type all day
+   IDEA   a keyboard's home row: S K K, one key to the right, becomes D L L
+   PICTURE large keycaps with the shift drawn on them; conversions shown as a preedit line
+   COLOUR white / near-black ink, keycap greys, one vermilion accent for what DLL changes
+   TYPE   Zen Kaku Gothic New 900 + 400, JetBrains Mono only on keycaps and code
+   LAYOUT title across the top, keyboard full width beneath; then bands: demo, how, lineage, install */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1012);--ink:light-dark(#141518,#ecebe8);--mute:light-dark(#5b5e66,#a3a5ab);--cap:light-dark(#eceae6,#24262b);--capedge:light-dark(#c9c6bf,#0a0b0d);--capface:light-dark(#f7f6f3,#2e3036);--line:light-dark(#e2e0db,#2a2c31);--acc:light-dark(#e2361a,#ff5a3c);--band:light-dark(#141518,#18191c);--bandink:#ecebe8}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.75 "Zen Kaku Gothic New","Hiragino Sans","Noto Sans JP",sans-serif;overflow-x:clip}
+a{color:inherit;text-decoration-color:var(--acc);text-underline-offset:3px}
+.wrap{max-width:1240px;margin:0 auto}
+.band{padding-block:clamp(40px,6vw,88px);padding-inline:max(5vw,16px)}
+nav{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:center;padding:18px max(5vw,16px);border-bottom:1px solid var(--line)}
+nav b{font:800 18px/1 "JetBrains Mono",monospace;letter-spacing:.02em;margin-right:auto}
+nav a{text-decoration:none;color:var(--mute);font-size:15px}
+nav a:hover,nav a:focus-visible{color:var(--ink)}
+h1{font-weight:900;font-size:clamp(64px,13vw,148px);line-height:.95;letter-spacing:-.03em;margin:0}
+h1 span{font-family:"JetBrains Mono",monospace;font-weight:800}
+.lede{font-size:clamp(18px,2.2vw,22px);line-height:1.6;max-width:34em;margin:18px 0 0}
+.lede small{display:block;color:var(--mute);font-size:16px;margin-top:8px}
+.hero{display:grid;gap:clamp(24px,4vw,48px)}
+.kb{display:grid;gap:10px;padding:clamp(14px,2vw,24px);background:var(--cap);border-radius:18px;box-shadow:inset 0 -6px 0 var(--capedge)}
+.row{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:clamp(4px,.8vw,10px)}
+.row.home{padding-left:2.5%}
+.row.bot{padding-left:7.5%;grid-template-columns:repeat(10,minmax(0,1fr))}
+.key{position:relative;aspect-ratio:1/1;border-radius:clamp(6px,1vw,12px);background:var(--capface);box-shadow:0 clamp(3px,.5vw,6px) 0 var(--capedge),inset 0 1px 0 rgba(255,255,255,.5);display:grid;place-items:center;font:500 clamp(13px,2vw,24px)/1 "JetBrains Mono",monospace;color:var(--mute)}
+.key.from{color:var(--ink);outline:2px dashed var(--mute);outline-offset:-6px}
+.key.to{background:var(--acc);color:#fff;font-weight:800;box-shadow:0 clamp(3px,.5vw,6px) 0 color-mix(in srgb,var(--acc) 60%,#000)}
+.key.to::before{content:"→";position:absolute;left:-.62em;top:50%;transform:translateY(-50%);font-size:.8em;color:var(--acc);font-weight:800}
+.key.blank{visibility:hidden}
+.caption{display:flex;flex-wrap:wrap;gap:6px 28px;margin:14px 2px 0;color:var(--mute);font-size:15px}
+.caption b{color:var(--ink);font-family:"JetBrains Mono",monospace}
+.caption b.a{color:var(--acc)}
+h2{font-weight:900;font-size:clamp(30px,4.4vw,46px);line-height:1.1;letter-spacing:-.02em;margin:0 0 12px;text-wrap:balance}
+.sub{color:var(--mute);max-width:40em;margin:0 0 32px}
+.demo{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:16px}
+.case{border:1px solid var(--line);border-radius:14px;padding:22px 22px 18px}
+.case .ctx{font-size:15px;color:var(--mute);margin:0 0 10px}
+.line{font-size:clamp(24px,3.4vw,34px);font-weight:700;line-height:1.3;display:flex;flex-wrap:wrap;align-items:baseline;gap:0}
+.line .done{color:var(--mute);font-weight:400}
+.line .pre{border-bottom:2px solid currentColor}
+.line .pre em{font-style:normal;background:var(--acc);color:#fff;padding:0 .08em;border-radius:3px}
+.cands{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 0;padding:0;list-style:none;font-size:15px}
+.cands li{padding:2px 10px;border-radius:999px;border:1px solid var(--line);color:var(--mute)}
+.cands li:first-child{border-color:var(--acc);color:var(--acc);font-weight:700}
+.keys{font:500 14px/1 "JetBrains Mono",monospace;color:var(--mute);margin-top:12px}
+.note{font-size:14px;color:var(--mute);margin:16px 0 0}
+.how{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:clamp(20px,3vw,40px)}
+.how h3{font-size:20px;line-height:1.35;margin:0 0 8px}
+.how p{margin:0;color:var(--mute)}
+.how .n{font:800 15px/1 "JetBrains Mono",monospace;color:var(--acc);display:block;margin-bottom:10px}
+.formula{margin:36px 0 0;padding:18px 20px;border-left:3px solid var(--acc);background:color-mix(in srgb,var(--acc) 6%,var(--bg));font-size:16px}
+.formula code{font:500 15px/1.6 "JetBrains Mono",monospace;overflow-wrap:anywhere}
+.dark{background:var(--band);color:var(--bandink)}
+.dark .sub{color:#a3a5ab}
+.tree{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:0;margin-top:8px;position:relative}
+.node{position:relative;padding:22px 18px 4px 0;border-top:2px solid #3a3c42}
+.node::before{content:"";position:absolute;top:-7px;left:0;width:12px;height:12px;border-radius:50%;background:#3a3c42}
+.node.me{border-top-color:var(--acc)}
+.node.me::before{background:var(--acc)}
+.node .yr{font:800 14px/1 "JetBrains Mono",monospace;color:#a3a5ab;display:block;margin-bottom:8px;min-height:14px}
+.node b{font-size:20px;display:block;line-height:1.3}
+.node.me b{color:var(--acc)}
+.node p{color:#a3a5ab;font-size:15px;margin:6px 0 0}
+.keep{margin-top:40px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px 40px}
+.keep p{margin:0;padding:12px 0;border-top:1px solid #2a2c31}
+.keep b{display:block}
+.inst{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:clamp(20px,3vw,40px);align-items:start}
+.inst h3{font-size:20px;margin:0 0 8px}
+.inst ul{margin:0;padding-left:1.2em;color:var(--mute)}
+.code{position:relative;background:var(--cap);border-radius:12px}
+pre{margin:0;padding:18px 20px;overflow-x:auto;font:500 14px/1.7 "JetBrains Mono",monospace}
+.copy{position:absolute;top:8px;right:8px;min-height:36px;padding:0 14px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:500 14px "Zen Kaku Gothic New",sans-serif;cursor:pointer}
+.copy:focus-visible,nav a:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+footer{padding:28px max(5vw,16px);border-top:1px solid var(--line);color:var(--mute);font-size:14px;display:flex;flex-wrap:wrap;gap:8px 24px}
+footer span:first-child{margin-right:auto}
+@media(max-width:600px){nav a{font-size:14px}.key.to::before{display:none}.row.home,.row.bot{padding-left:0}}
+@media(prefers-reduced-motion:no-preference){.key.to{animation:press .9s ease-out .4s both}@keyframes press{0%{transform:translateY(0)}40%{transform:translateY(4px)}100%{transform:translateY(0)}}}
+</style>
+</head>
+<body>
+<nav aria-label="ページ内">
+  <b>DLL</b>
+  <a href="#demo">変換の例</a>
+  <a href="#how">しくみ</a>
+  <a href="#lineage">系譜</a>
+  <a href="#install">導入</a>
+  <a href="https://github.com/ikegam/fcitx5-dll">GitHub</a>
+</nav>
+
+<header class="band"><div class="wrap hero">
+  <div>
+    <h1><span>DLL</span></h1>
+    <p class="lede">SKK の次の入力メソッド。<br>打ち方は SKK のまま、変換候補を文脈で選びます。
+      <small>S と K を、QWERTY でひとつ右へ。だから DLL。</small></p>
+  </div>
+  <div>
+    <div class="kb" role="img" aria-label="QWERTY キーボードの図。S と K の右隣、D と L が強調されている">
+      <div class="row" id="r1"></div>
+      <div class="row home" id="r2"></div>
+      <div class="row bot" id="r3"></div>
+    </div>
+    <p class="caption"><span><b>S</b> → <b class="a">D</b></span><span><b>K</b> → <b class="a">L</b></span><span><b>K</b> → <b class="a">L</b></span></p>
+  </div>
+</div></header>
+
+<section class="band" id="demo"><div class="wrap">
+  <h2>同じ「かわく」でも、前の文で決まる</h2>
+  <p class="sub">SKK では、変換の区切りと送り仮名は自分で指定します。残る迷いは同音の候補のどれを選ぶかだけです。DLL はカーソルの前後の文を読んで、いちばん自然につながる候補を先頭に出します。</p>
+  <div class="demo" id="cases"></div>
+  <p class="note">どれも同じ辞書（SKK-JISYO.L）での例で、日本語の文章から作ったベースモデルを入れた場合の動きです。「かわく」と「皮」の例は、小さなモデルを使ったテストで確かめています。</p>
+</div></section>
+
+<section class="band" id="how" style="padding-top:0"><div class="wrap">
+  <h2>SKK はそのまま。並べ替えるだけ</h2>
+  <p class="sub">入力と辞書引きは libskk がこれまでどおり担当します。DLL が手を入れるのは、出てきた候補の順番だけです。</p>
+  <div class="how">
+    <div><span class="n">1</span><h3>libskk が候補を出す</h3><p>ローマ字かな変換、辞書、送り仮名、ユーザー辞書はすべて libskk です。SKK のキー操作も辞書の形式も変わりません。</p></div>
+    <div><span class="n">2</span><h3>文字 n-gram が文脈を読む</h3><p>カーソルの前の文、送り仮名、カーソルの後ろの数文字を Rust で書いた文字 n-gram モデルに通し、候補ごとに文脈との相性を測ります。</p></div>
+    <div><span class="n">3</span><h3>根拠があるときだけ動かす</h3><p>単語そのものがよく使われるかどうかは、辞書の順番（最近使った順を含む）に任せます。文脈がはっきり指すときだけ順番を変えます。</p></div>
+    <div><span class="n">4</span><h3>使うほど自分の文に合う</h3><p>確定した文から手元で学習します。学習結果はこの PC の中だけに置かれ、パスワード欄では学習しません。</p></div>
+  </div>
+  <p class="formula">候補の点数は <code>log P(候補 | 文脈) − log P(候補) − w·log(1 + 辞書での順位)</code>。文脈がなければ、辞書の順番がそのまま残ります。</p>
+</div></section>
+
+<section class="band dark" id="lineage"><div class="wrap">
+  <h2>SKK の系譜に連なる</h2>
+  <p class="sub">変換の起点を人が決めるという SKK の考え方は、Emacs の上で生まれ、ライブラリになり、デスクトップの入力メソッドになりました。DLL はその流れの先に立っています。</p>
+  <div class="tree" id="tree"></div>
+  <div class="keep">
+    <p><b>区切りは自分で決める</b>大文字で変換を始め、送り仮名も大文字で示す。SKK の打ち方をそのまま使えます。</p>
+    <p><b>辞書は SKK 辞書</b>SKK-JISYO.L も、手元のユーザー辞書も、dictionary_list の形式もそのままです。</p>
+    <p><b>いつでも戻れる</b>SKK と並べて登録できます。Ctrl+Space ひとつで切り替えられます。</p>
+  </div>
+</div></section>
+
+<section class="band" id="install"><div class="wrap">
+  <h2>導入</h2>
+  <p class="sub">fcitx5 のアドオンとして動きます。Linux でソースからビルドします。</p>
+  <div class="inst">
+    <div>
+      <h3>必要なもの</h3>
+      <ul>
+        <li>fcitx5 5.1.12 以降（開発用ヘッダーを含む）</li>
+        <li>libskk と SKK 辞書（SKK-JISYO.L）</li>
+        <li>Rust（cargo）、CMake、C++ コンパイラー、gettext</li>
+      </ul>
+      <h3 style="margin-top:24px">ベースモデル</h3>
+      <p class="sub" style="margin:0">手持ちの日本語テキストから <code>dll-train</code> でモデルを作り、<code>~/.local/share/fcitx5/dll/base.ngram</code> に置くと、使い始めから文脈が効きます。置かなくても、確定した文から少しずつ学習します。</p>
+    </div>
+    <div class="code"><button class="copy" type="button" data-for="cmd">コピー</button><pre id="cmd">git clone https://github.com/ikegam/fcitx5-dll.git
+cd fcitx5-dll
+cmake -B build -DCMAKE_INSTALL_PREFIX=/usr
+cmake --build build
+sudo cmake --install build
+
+# 任意：ベースモデルを作る
+dll-train -o ~/.local/share/fcitx5/dll/base.ngram corpus.txt</pre></div>
+  </div>
+</div></section>
+
+<footer><span>DLL · GPL-3.0-or-later</span><span>SKK、libskk、fcitx5-skk の作者のみなさんに感謝します</span></footer>
+
+<script>
+{
+  const rows = ["QWERTYUIOP", "ASDFGHJKL;", "ZXCVBNM,./"];
+  const to = new Set(["D", "L"]), from = new Set(["S", "K"]);
+  rows.forEach((r, i) => {
+    document.getElementById("r" + (i + 1)).innerHTML = [...r].map(k => {
+      const cls = i === 1 && to.has(k) ? "to" : i === 1 && from.has(k) ? "from" : "";
+      return `<div class="key ${cls}">${k}</div>`;
+    }).join("");
+  });
+
+  const cases = [
+    { ctx: "前の文：喉が", done: "喉が", hi: "渇", rest: "く", keys: "K a w a K u", cands: ["渇く", "乾く"] },
+    { ctx: "前の文：洗濯物が", done: "洗濯物が", hi: "乾", rest: "く", keys: "K a w a K u", cands: ["乾く", "渇く"] },
+    { ctx: "前の文：現状を", done: "現状を", hi: "維持", rest: "", keys: "I j i SPC", cands: ["維持", "意地", "医事"] },
+    { ctx: "後ろの文：をむく", done: "りんごの", hi: "皮", rest: "をむく", keys: "K a w a SPC", cands: ["皮", "川", "革"] }
+  ];
+  document.getElementById("cases").innerHTML = cases.map(c => `
+    <div class="case">
+      <p class="ctx">${c.ctx}</p>
+      <div class="line"><span class="done">${c.done}</span><span class="pre">▼<em>${c.hi}</em>${c.rest}</span></div>
+      <ul class="cands">${c.cands.map(x => `<li>${x}</li>`).join("")}</ul>
+      <div class="keys">${c.keys}</div>
+    </div>`).join("");
+
+  const tree = [
+    { yr: "1987", name: "SKK", text: "佐藤雅彦氏が東北大学で作った、Emacs 上のかな漢字変換。" },
+    { yr: "", name: "DDSKK", text: "Daredevil SKK。Emacs で育ち続ける本流。" },
+    { yr: "", name: "libskk", text: "SKK の変換をデスクトップから使えるライブラリに。" },
+    { yr: "", name: "fcitx5-skk", text: "libskk を fcitx5 の入力メソッドに。DLL の土台。" },
+    { yr: "2026", name: "DLL", text: "SKK の打ち方に、文脈で選ぶ候補を。", me: true }
+  ];
+  document.getElementById("tree").innerHTML = tree.map(t => `
+    <div class="node${t.me ? " me" : ""}"><span class="yr">${t.yr}</span><b>${t.name}</b><p>${t.text}</p></div>`).join("");
+
+  for (const b of document.querySelectorAll(".copy")) {
+    b.addEventListener("click", async () => {
+      const text = document.getElementById(b.dataset.for).textContent;
+      try { await navigator.clipboard.writeText(text); b.textContent = "コピーしました"; }
+      catch { b.textContent = "選択してコピーしてください"; }
+      setTimeout(() => { b.textContent = "コピー"; }, 2000);
+    });
+  }
+}
+</script>
+</body>
+</html>
