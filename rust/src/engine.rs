@@ -631,8 +631,19 @@ fn load_choices(path: &std::path::Path) -> std::collections::HashMap<String, Vec
         .collect()
 }
 
+/// Log to standard error, or to the file `DLL_TRACE` names when it is a
+/// path (fcitx5 run as a daemon drops standard error).
 fn log(msg: &str) {
-    eprintln!("dll: {msg}");
+    use std::io::Write;
+    let file = std::env::var_os("DLL_TRACE")
+        .filter(|p| p.to_string_lossy().contains('/'))
+        .and_then(|p| std::fs::OpenOptions::new().create(true).append(true).open(p).ok());
+    match file {
+        Some(mut f) => {
+            let _ = writeln!(f, "dll: {msg}");
+        }
+        None => eprintln!("dll: {msg}"),
+    }
 }
 
 const AUTO_START_HENKAN_KEYWORDS: &[&str] = &[
