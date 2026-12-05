@@ -3,223 +3,160 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DLL 入力メソッド</title>
-<meta name="description" content="DLL は SKK の次の入力メソッド。SKK の操作はそのままに、変換候補を文脈で選びます。">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;700;900&family=JetBrains+Mono:wght@500;800&display=swap" rel="stylesheet">
+<title>DLL のページ</title>
+<meta name="description" content="SKK の次の入力メソッド DLL。打ち方は SKK のまま、変換候補を文脈で選びます。">
+<link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyMSAxNiIgd2lkdGg9IjE2OCIgaGVpZ2h0PSIxMjgiIHNoYXBlLXJlbmRlcmluZz0iY3Jpc3BFZGdlcyIgcm9sZT0iaW1nIiBhcmlhLWxhYmVsPSJETEwg44Gu44Ot44K044CC6Z2S44GE44OJ44OD44OI44GuIERMTCDjga7mloflrZfjgajjgIHnt5Hjga7pgIbkuInop5LlvaIiPjxyZWN0IHg9IjAiIHk9IjQiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMwMGUwMDAiLz48cmVjdCB4PSIzIiB5PSI0IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMDBlMDAwIi8+PHJlY3QgeD0iNCIgeT0iNCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzAwZTAwMCIvPjxyZWN0IHg9IjciIHk9IjQiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMwMGUwMDAiLz48cmVjdCB4PSIxMCIgeT0iNCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzAwZTAwMCIvPjxyZWN0IHg9IjExIiB5PSI0IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMDBlMDAwIi8+PHJlY3QgeD0iMTIiIHk9IjQiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMwMGUwMDAiLz48cmVjdCB4PSIxMyIgeT0iNCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzAwZTAwMCIvPjxyZWN0IHg9IjE2IiB5PSI0IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMDBlMDAwIi8+PHJlY3QgeD0iMTciIHk9IjQiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMwMGUwMDAiLz48cmVjdCB4PSIxOCIgeT0iNCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzAwZTAwMCIvPjxyZWN0IHg9IjE5IiB5PSI0IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMDBlMDAwIi8+PHJlY3QgeD0iMjAiIHk9IjQiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMwMGUwMDAiLz48cmVjdCB4PSIzIiB5PSI1IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMDBlMDAwIi8+PHJlY3QgeD0iNCIgeT0iNSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzAwZTAwMCIvPjxyZWN0IHg9IjciIHk9IjUiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMwMGUwMDAiLz48cmVjdCB4PSIxMCIgeT0iNSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzAwZTAwMCIvPjxyZWN0IHg9IjExIiB5PSI1IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMDBlMDAwIi8+PHJlY3QgeD0iMTIiIHk9IjUiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMwMGUwMDAiLz48cmVjdCB4PSIxMyIgeT0iNSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzAwZTAwMCIvPjxyZWN0IHg9IjE2IiB5PSI1IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMDBlMDAwIi8+PHJlY3QgeD0iMTciIHk9IjUiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMwMGUwMDAiLz48cmVjdCB4PSIxOCIgeT0iNSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzAwZTAwMCIvPjxyZWN0IHg9IjE5IiB5PSI1IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMDBlMDAwIi8+PHJlY3QgeD0iMyIgeT0iNiIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzAwZTAwMCIvPjxyZWN0IHg9IjQiIHk9IjYiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMwMGUwMDAiLz48cmVjdCB4PSI3IiB5PSI2IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMDBlMDAwIi8+PHJlY3QgeD0iMTAiIHk9IjYiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMwMGUwMDAiLz48cmVjdCB4PSIxMSIgeT0iNiIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzAwZTAwMCIvPjxyZWN0IHg9IjEyIiB5PSI2IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMDBlMDAwIi8+PHJlY3QgeD0iMTMiIHk9IjYiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMwMGUwMDAiLz48cmVjdCB4PSIxNiIgeT0iNiIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzAwZTAwMCIvPjxyZWN0IHg9IjE3IiB5PSI2IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMDBlMDAwIi8+PHJlY3QgeD0iMTgiIHk9IjYiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMwMGUwMDAiLz48cmVjdCB4PSI2IiB5PSI3IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMDBlMDAwIi8+PHJlY3QgeD0iNyIgeT0iNyIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzAwZTAwMCIvPjxyZWN0IHg9IjEzIiB5PSI3IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMDBlMDAwIi8+PHJlY3QgeD0iMTYiIHk9IjciIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMwMGUwMDAiLz48cmVjdCB4PSIxNyIgeT0iNyIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzAwZTAwMCIvPjxyZWN0IHg9IjQiIHk9IjgiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMwMGUwMDAiLz48cmVjdCB4PSI1IiB5PSI4IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMDBlMDAwIi8+PHJlY3QgeD0iNiIgeT0iOCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzAwZTAwMCIvPjxyZWN0IHg9IjciIHk9IjgiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMwMGUwMDAiLz48cmVjdCB4PSIxMyIgeT0iOCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzAwZTAwMCIvPjxyZWN0IHg9IjUiIHk9IjkiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMwMGUwMDAiLz48cmVjdCB4PSI2IiB5PSI5IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMDBlMDAwIi8+PHJlY3QgeD0iNyIgeT0iOSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzAwZTAwMCIvPjxyZWN0IHg9IjgiIHk9IjkiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMwMGUwMDAiLz48cmVjdCB4PSI5IiB5PSI5IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMDBlMDAwIi8+PHJlY3QgeD0iMTAiIHk9IjkiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMwMGUwMDAiLz48cmVjdCB4PSIxMSIgeT0iOSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzAwZTAwMCIvPjxyZWN0IHg9IjEyIiB5PSI5IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMDBlMDAwIi8+PHJlY3QgeD0iMTMiIHk9IjkiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMwMGUwMDAiLz48cmVjdCB4PSI2IiB5PSIxMCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzAwZTAwMCIvPjxyZWN0IHg9IjciIHk9IjEwIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMDBlMDAwIi8+PHJlY3QgeD0iOCIgeT0iMTAiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMwMGUwMDAiLz48cmVjdCB4PSI5IiB5PSIxMCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzAwZTAwMCIvPjxyZWN0IHg9IjEwIiB5PSIxMCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzAwZTAwMCIvPjxyZWN0IHg9IjExIiB5PSIxMCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzAwZTAwMCIvPjxyZWN0IHg9IjEyIiB5PSIxMCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzAwZTAwMCIvPjxyZWN0IHg9IjEzIiB5PSIxMCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzAwZTAwMCIvPjxyZWN0IHg9IjE0IiB5PSIxMCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzAwZTAwMCIvPjxyZWN0IHg9IjciIHk9IjExIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMDBlMDAwIi8+PHJlY3QgeD0iOCIgeT0iMTEiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMwMGUwMDAiLz48cmVjdCB4PSI5IiB5PSIxMSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzAwZTAwMCIvPjxyZWN0IHg9IjEwIiB5PSIxMSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzAwZTAwMCIvPjxyZWN0IHg9IjExIiB5PSIxMSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzAwZTAwMCIvPjxyZWN0IHg9IjEyIiB5PSIxMSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzAwZTAwMCIvPjxyZWN0IHg9IjEzIiB5PSIxMSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzAwZTAwMCIvPjxyZWN0IHg9IjgiIHk9IjEyIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMDBlMDAwIi8+PHJlY3QgeD0iOSIgeT0iMTIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMwMGUwMDAiLz48cmVjdCB4PSIxMCIgeT0iMTIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMwMGUwMDAiLz48cmVjdCB4PSIxMSIgeT0iMTIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMwMGUwMDAiLz48cmVjdCB4PSIxMiIgeT0iMTIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMwMGUwMDAiLz48cmVjdCB4PSI5IiB5PSIxMyIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzAwZTAwMCIvPjxyZWN0IHg9IjEwIiB5PSIxMyIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzAwZTAwMCIvPjxyZWN0IHg9IjExIiB5PSIxMyIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzAwZTAwMCIvPjxyZWN0IHg9IjEwIiB5PSIxNCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzAwZTAwMCIvPjxyZWN0IHg9IjEiIHk9IjEiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYTFhZmYiLz48cmVjdCB4PSIyIiB5PSIxIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWExYWZmIi8+PHJlY3QgeD0iMyIgeT0iMSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFhMWFmZiIvPjxyZWN0IHg9IjQiIHk9IjEiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYTFhZmYiLz48cmVjdCB4PSI1IiB5PSIxIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWExYWZmIi8+PHJlY3QgeD0iMSIgeT0iMiIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFhMWFmZiIvPjxyZWN0IHg9IjIiIHk9IjIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYTFhZmYiLz48cmVjdCB4PSI1IiB5PSIyIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWExYWZmIi8+PHJlY3QgeD0iNiIgeT0iMiIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFhMWFmZiIvPjxyZWN0IHg9IjgiIHk9IjIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYTFhZmYiLz48cmVjdCB4PSI5IiB5PSIyIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWExYWZmIi8+PHJlY3QgeD0iMSIgeT0iMyIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFhMWFmZiIvPjxyZWN0IHg9IjIiIHk9IjMiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYTFhZmYiLz48cmVjdCB4PSI1IiB5PSIzIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWExYWZmIi8+PHJlY3QgeD0iNiIgeT0iMyIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFhMWFmZiIvPjxyZWN0IHg9IjgiIHk9IjMiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYTFhZmYiLz48cmVjdCB4PSI5IiB5PSIzIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWExYWZmIi8+PHJlY3QgeD0iMTQiIHk9IjMiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYTFhZmYiLz48cmVjdCB4PSIxNSIgeT0iMyIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFhMWFmZiIvPjxyZWN0IHg9IjEiIHk9IjQiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYTFhZmYiLz48cmVjdCB4PSIyIiB5PSI0IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWExYWZmIi8+PHJlY3QgeD0iNSIgeT0iNCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFhMWFmZiIvPjxyZWN0IHg9IjYiIHk9IjQiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYTFhZmYiLz48cmVjdCB4PSI4IiB5PSI0IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWExYWZmIi8+PHJlY3QgeD0iOSIgeT0iNCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFhMWFmZiIvPjxyZWN0IHg9IjE0IiB5PSI0IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWExYWZmIi8+PHJlY3QgeD0iMTUiIHk9IjQiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYTFhZmYiLz48cmVjdCB4PSIxIiB5PSI1IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWExYWZmIi8+PHJlY3QgeD0iMiIgeT0iNSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFhMWFmZiIvPjxyZWN0IHg9IjUiIHk9IjUiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYTFhZmYiLz48cmVjdCB4PSI2IiB5PSI1IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWExYWZmIi8+PHJlY3QgeD0iOCIgeT0iNSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFhMWFmZiIvPjxyZWN0IHg9IjkiIHk9IjUiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYTFhZmYiLz48cmVjdCB4PSIxNCIgeT0iNSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFhMWFmZiIvPjxyZWN0IHg9IjE1IiB5PSI1IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWExYWZmIi8+PHJlY3QgeD0iMSIgeT0iNiIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFhMWFmZiIvPjxyZWN0IHg9IjIiIHk9IjYiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYTFhZmYiLz48cmVjdCB4PSI1IiB5PSI2IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWExYWZmIi8+PHJlY3QgeD0iNiIgeT0iNiIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFhMWFmZiIvPjxyZWN0IHg9IjgiIHk9IjYiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYTFhZmYiLz48cmVjdCB4PSI5IiB5PSI2IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWExYWZmIi8+PHJlY3QgeD0iMTQiIHk9IjYiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYTFhZmYiLz48cmVjdCB4PSIxNSIgeT0iNiIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFhMWFmZiIvPjxyZWN0IHg9IjEiIHk9IjciIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYTFhZmYiLz48cmVjdCB4PSIyIiB5PSI3IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWExYWZmIi8+PHJlY3QgeD0iMyIgeT0iNyIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFhMWFmZiIvPjxyZWN0IHg9IjQiIHk9IjciIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYTFhZmYiLz48cmVjdCB4PSI1IiB5PSI3IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWExYWZmIi8+PHJlY3QgeD0iOCIgeT0iNyIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFhMWFmZiIvPjxyZWN0IHg9IjkiIHk9IjciIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYTFhZmYiLz48cmVjdCB4PSIxMCIgeT0iNyIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFhMWFmZiIvPjxyZWN0IHg9IjExIiB5PSI3IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWExYWZmIi8+PHJlY3QgeD0iMTIiIHk9IjciIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYTFhZmYiLz48cmVjdCB4PSIxNCIgeT0iNyIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFhMWFmZiIvPjxyZWN0IHg9IjE1IiB5PSI3IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWExYWZmIi8+PHJlY3QgeD0iOCIgeT0iOCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFhMWFmZiIvPjxyZWN0IHg9IjkiIHk9IjgiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYTFhZmYiLz48cmVjdCB4PSIxMCIgeT0iOCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFhMWFmZiIvPjxyZWN0IHg9IjExIiB5PSI4IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWExYWZmIi8+PHJlY3QgeD0iMTIiIHk9IjgiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYTFhZmYiLz48cmVjdCB4PSIxNCIgeT0iOCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFhMWFmZiIvPjxyZWN0IHg9IjE1IiB5PSI4IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWExYWZmIi8+PHJlY3QgeD0iMTYiIHk9IjgiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYTFhZmYiLz48cmVjdCB4PSIxNyIgeT0iOCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFhMWFmZiIvPjxyZWN0IHg9IjE4IiB5PSI4IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWExYWZmIi8+PHJlY3QgeD0iMTQiIHk9IjkiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYTFhZmYiLz48cmVjdCB4PSIxNSIgeT0iOSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFhMWFmZiIvPjxyZWN0IHg9IjE2IiB5PSI5IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWExYWZmIi8+PHJlY3QgeD0iMTciIHk9IjkiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYTFhZmYiLz48cmVjdCB4PSIxOCIgeT0iOSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFhMWFmZiIvPjwvc3ZnPg==">
 <style>
-/* VOICE  quiet confidence of a tool made by and for people who type all day
-   IDEA   a keyboard's home row: S K K, one key to the right, becomes D L L
-   PICTURE large keycaps with the shift drawn on them; conversions shown as a preedit line
-   COLOUR white / near-black ink, keycap greys, one vermilion accent for what DLL changes
-   TYPE   Zen Kaku Gothic New 900 + 400, JetBrains Mono only on keycaps and code
-   LAYOUT title across the top, keyboard full width beneath; then bands: demo, how, lineage, install */
-:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1012);--ink:light-dark(#141518,#ecebe8);--mute:light-dark(#5b5e66,#a3a5ab);--cap:light-dark(#eceae6,#24262b);--capedge:light-dark(#c9c6bf,#0a0b0d);--capface:light-dark(#f7f6f3,#2e3036);--line:light-dark(#e2e0db,#2a2c31);--acc:light-dark(#e2361a,#ff5a3c);--band:light-dark(#141518,#18191c);--bandink:#ecebe8}
-:root[data-theme=light]{color-scheme:light}
-:root[data-theme=dark]{color-scheme:dark}
-*{box-sizing:border-box;min-width:0}
-html{scroll-padding-top:72px}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.75 "Zen Kaku Gothic New","Hiragino Sans","Noto Sans JP",sans-serif;overflow-x:clip}
-a{color:inherit;text-decoration-color:var(--acc);text-underline-offset:3px}
-.wrap{max-width:1240px;margin:0 auto}
-.band{padding-block:clamp(40px,6vw,88px);padding-inline:max(5vw,16px)}
-nav{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:center;padding:18px max(5vw,16px);border-bottom:1px solid var(--line)}
-nav b{font:800 18px/1 "JetBrains Mono",monospace;letter-spacing:.02em;margin-right:auto}
-nav a{text-decoration:none;color:var(--mute);font-size:15px}
-nav a:hover,nav a:focus-visible{color:var(--ink)}
-h1{font-weight:900;font-size:clamp(64px,13vw,148px);line-height:.95;letter-spacing:-.03em;margin:0}
-h1 span{font-family:"JetBrains Mono",monospace;font-weight:800}
-.lede{font-size:clamp(18px,2.2vw,22px);line-height:1.6;max-width:34em;margin:18px 0 0}
-.lede small{display:block;color:var(--mute);font-size:16px;margin-top:8px}
-.hero{display:grid;gap:clamp(24px,4vw,48px)}
-.kb{display:grid;gap:10px;padding:clamp(14px,2vw,24px);background:var(--cap);border-radius:18px;box-shadow:inset 0 -6px 0 var(--capedge)}
-.row{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:clamp(4px,.8vw,10px)}
-.row.home{padding-left:2.5%}
-.row.bot{padding-left:7.5%;grid-template-columns:repeat(10,minmax(0,1fr))}
-.key{position:relative;aspect-ratio:1/1;border-radius:clamp(6px,1vw,12px);background:var(--capface);box-shadow:0 clamp(3px,.5vw,6px) 0 var(--capedge),inset 0 1px 0 rgba(255,255,255,.5);display:grid;place-items:center;font:500 clamp(13px,2vw,24px)/1 "JetBrains Mono",monospace;color:var(--mute)}
-.key.from{color:var(--ink);outline:2px dashed var(--mute);outline-offset:-6px}
-.key.to{background:var(--acc);color:#fff;font-weight:800;box-shadow:0 clamp(3px,.5vw,6px) 0 color-mix(in srgb,var(--acc) 60%,#000)}
-.key.to::before{content:"→";position:absolute;left:-.62em;top:50%;transform:translateY(-50%);font-size:.8em;color:var(--acc);font-weight:800}
-.key.blank{visibility:hidden}
-.caption{display:flex;flex-wrap:wrap;gap:6px 28px;margin:14px 2px 0;color:var(--mute);font-size:15px}
-.caption b{color:var(--ink);font-family:"JetBrains Mono",monospace}
-.caption b.a{color:var(--acc)}
-h2{font-weight:900;font-size:clamp(30px,4.4vw,46px);line-height:1.1;letter-spacing:-.02em;margin:0 0 12px;text-wrap:balance}
-.sub{color:var(--mute);max-width:40em;margin:0 0 32px}
-.demo{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:16px}
-.case{border:1px solid var(--line);border-radius:14px;padding:22px 22px 18px}
-.case .ctx{font-size:15px;color:var(--mute);margin:0 0 10px}
-.line{font-size:clamp(24px,3.4vw,34px);font-weight:700;line-height:1.3;display:flex;flex-wrap:wrap;align-items:baseline;gap:0}
-.line .done{color:var(--mute);font-weight:400}
-.line .pre{border-bottom:2px solid currentColor}
-.line .pre em{font-style:normal;background:var(--acc);color:#fff;padding:0 .08em;border-radius:3px}
-.cands{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 0;padding:0;list-style:none;font-size:15px}
-.cands li{padding:2px 10px;border-radius:999px;border:1px solid var(--line);color:var(--mute)}
-.cands li:first-child{border-color:var(--acc);color:var(--acc);font-weight:700}
-.keys{font:500 14px/1 "JetBrains Mono",monospace;color:var(--mute);margin-top:12px}
-.dict{font-size:14px;color:var(--mute);margin:10px 0 0}
-.note{font-size:14px;color:var(--mute);margin:16px 0 0}
-.how{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:clamp(20px,3vw,40px)}
-.how h3{font-size:20px;line-height:1.35;margin:0 0 8px}
-.how p{margin:0;color:var(--mute)}
-.how .n{font:800 15px/1 "JetBrains Mono",monospace;color:var(--acc);display:block;margin-bottom:10px}
-.dark{background:var(--band);color:var(--bandink)}
-.dark .sub{color:#a3a5ab}
-.tree{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:0;margin-top:8px;position:relative}
-.node{position:relative;padding:22px 18px 4px 0;border-top:2px solid #3a3c42}
-.node::before{content:"";position:absolute;top:-7px;left:0;width:12px;height:12px;border-radius:50%;background:#3a3c42}
-.node.me{border-top-color:var(--acc)}
-.node.me::before{background:var(--acc)}
-.node .yr{font:800 14px/1 "JetBrains Mono",monospace;color:#a3a5ab;display:block;margin-bottom:8px;min-height:14px}
-.node b{font-size:20px;display:block;line-height:1.3}
-.node.me b{color:var(--acc)}
-.node p{color:#a3a5ab;font-size:15px;margin:6px 0 0}
-.keep{margin-top:40px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px 40px}
-.keep p{margin:0;padding:12px 0;border-top:1px solid #2a2c31}
-.keep b{display:block}
-.inst{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:clamp(20px,3vw,40px);align-items:start}
-.inst h3{font-size:20px;margin:0 0 8px}
-.inst ul{margin:0;padding-left:1.2em;color:var(--mute)}
-.code{position:relative;background:var(--cap);border-radius:12px}
-pre{margin:0;padding:18px 20px;overflow-x:auto;font:500 14px/1.7 "JetBrains Mono",monospace}
-.copy{position:absolute;top:8px;right:8px;min-height:36px;padding:0 14px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:500 14px "Zen Kaku Gothic New",sans-serif;cursor:pointer}
-.copy:focus-visible,nav a:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
-footer{padding:28px max(5vw,16px);border-top:1px solid var(--line);color:var(--mute);font-size:14px;display:flex;flex-wrap:wrap;gap:8px 24px}
-footer span:first-child{margin-right:auto}
-@media(max-width:600px){nav a{font-size:14px}.key.to::before{display:none}.row.home,.row.bot{padding-left:0}}
-@media(prefers-reduced-motion:no-preference){.key.to{animation:press .9s ease-out .4s both}@keyframes press{0%{transform:translateY(0)}40%{transform:translateY(4px)}100%{transform:translateY(0)}}}
+body{margin:0;background:#c0c0c0;color:#000;font:15px/1.7 "MS PGothic","Osaka","IPAPGothic","Noto Sans CJK JP",sans-serif}
+a{color:#0000ee}a:visited{color:#551a8b}a:hover{color:#ff0000}
+.page{max-width:760px;margin:12px auto;background:#fff;border:2px outset #e0e0e0;padding:16px 24px 24px}
+h1{margin:4px 0 0;font:bold 30px/1.3 "MS PMincho","IPAPMincho","Noto Serif CJK JP",serif;color:#000080}
+h2{margin:28px 0 10px;padding:2px 8px;font-size:17px;color:#fff;background:#000080;border-left:8px solid #00e000}
+p{margin:8px 0}
+hr{border:0;border-top:2px groove #c0c0c0;margin:20px 0}
+.top{text-align:center}
+.top svg{display:block;margin:8px auto 0;image-rendering:pixelated}
+.lede{font-size:16px}
+.small{font-size:12px;color:#555}
+.ticker{overflow:hidden;white-space:nowrap;border:1px inset #ccc;background:#ffffe0;margin:14px 0;padding:2px 0;font-size:14px;color:#800000}
+.ticker span{display:inline-block;padding-left:100%;animation:tick 22s linear infinite}
+@keyframes tick{to{transform:translateX(-100%)}}
+@media (prefers-reduced-motion:reduce){.ticker span{animation:none;padding-left:8px}}
+.menu{width:100%;border-collapse:collapse;margin:10px 0;text-align:center;font-size:14px}
+.menu td{border:2px outset #e0e0e0;background:#d4d0c8;padding:3px 4px}
+.news{margin:0;padding:0;list-style:none;font-size:14px}
+.news li::before{content:"■";color:#00c000;margin-right:6px}
+.new{color:#ff0000;font-weight:bold;font-size:11px}
+table.t{width:100%;border-collapse:collapse;font-size:14px}
+table.t th{background:#ccccff;border:1px solid #808080;padding:3px 6px}
+table.t td{border:1px solid #808080;padding:3px 6px;vertical-align:top}
+table.t td.hit{background:#e8ffe8;font-weight:bold}
+.keys{font:13px/1.4 "Courier New",monospace}
+.kb{display:inline-flex;gap:6px;align-items:center;margin:6px 0;font:bold 16px "Courier New",monospace}
+.kb b{display:inline-block;width:28px;height:28px;line-height:28px;text-align:center;background:#e0e0e0;border:2px outset #fff}
+.kb b.to{background:#1a1aff;color:#fff;border-color:#8080ff}
+ul.good{padding-left:0;list-style:none}
+ul.good li{margin:8px 0;padding-left:20px;text-indent:-20px}
+ul.good li::before{content:"▼";color:#00c000;margin-right:6px}
+.respect{border:3px double #000080;background:#f8f8ff;padding:10px 16px;margin:10px 0}
+pre{background:#000;color:#00ff00;padding:10px 12px;overflow-x:auto;font:13px/1.5 "Courier New",monospace;border:2px inset #808080}
+.foot{text-align:center;font-size:12px;color:#444;line-height:1.8}
+.blink{color:#ff0000}
 </style>
 </head>
 <body>
-<nav aria-label="ページ内">
-  <b>DLL</b>
-  <a href="#demo">変換の例</a>
-  <a href="#how">特長</a>
-  <a href="#lineage">系譜</a>
-  <a href="#install">導入</a>
-  <a href="https://github.com/ikegam/fcitx5-dll">GitHub</a>
-</nav>
+<div class="page">
 
-<header class="band"><div class="wrap hero">
-  <div>
-    <h1><span>DLL</span></h1>
-    <p class="lede">SKK の次の入力メソッド。<br>打ち方は SKK のまま、変換候補を文脈で選びます。
-      <small>S と K を、QWERTY でひとつ右へ。だから DLL。</small></p>
-  </div>
-  <div>
-    <div class="kb" role="img" aria-label="QWERTY キーボードの図。S と K の右隣、D と L が強調されている">
-      <div class="row" id="r1"></div>
-      <div class="row home" id="r2"></div>
-      <div class="row bot" id="r3"></div>
-    </div>
-    <p class="caption"><span><b>S</b> → <b class="a">D</b></span><span><b>K</b> → <b class="a">L</b></span><span><b>K</b> → <b class="a">L</b></span></p>
-  </div>
-</div></header>
-
-<section class="band" id="demo"><div class="wrap">
-  <h2>同じ読みでも、前の文で決まる</h2>
-<p class="sub">SKK では、変換の区切りと送り仮名を自分で入れます。だから迷いは同じ読みのどれを選ぶかだけ。DLL はカーソルの前後の文を読んで、いちばん自然につながる候補を先頭に出します。</p>
-  <div class="demo" id="cases"></div>
-  <p class="note">どれも実際に変換した結果です。手で正解をつけた同音語の変換では、1番目に正解が来たのが辞書の順番のままで 11/24、DLL で 20/24 でした。</p>
-</div></section>
-
-<section class="band" id="how" style="padding-top:0"><div class="wrap">
-<h2>区切るのは人、選ぶのは DLL</h2>
-<p class="sub">人が入れた区切りと送り仮名を、そのまま手がかりにします。ふつうの IME がいちばん苦労する「どこで区切るか」の推定が要らないぶん、候補選びに集中できます。</p>
-<div class="how">
-<div><span class="n">01</span><h3>SKK のまま</h3><p>キー操作も、SKK 辞書も、ユーザー辞書もそのまま。変わるのは候補の順番だけです。</p></div>
-<div><span class="n">02</span><h3>送り仮名まで読む</h3><p><code>KiMa</code> と打てば「決ま」として、決まる・決まりの重みで選びます。「IMEはDLLで」の後は 決まり、「手で」の後は 入れる。</p></div>
-<div><span class="n">03</span><h3>アプリをまたいで覚える</h3><p>さっき別のアプリで打った語を、次の変換で先に出します。履歴はメモリの中だけに置き、パスワード欄の入力は覚えません。</p></div>
-<div><span class="n">04</span><h3>間違いは覚えない</h3><p>確定した文は、残っていたときだけ学びます。誤変換を確定してすぐ消せば、その誤りは学習されません。学習結果はこの PC の中だけです。</p></div>
-<div><span class="n">05</span><h3>一瞬で並べ替える</h3><p>Rust で書いたコアが、候補ひと揃いを平均 0.06 ミリ秒で並べ替えます。打つ速さを邪魔しません。</p></div>
-<div><span class="n">06</span><h3>選んだ理由がわかる</h3><p>ニューラルネットは使わず、数えた統計と辞書だけで決めます。同じ入力なら同じ結果になり、なぜその候補かを点数で説明できます。</p></div>
+<div class="top">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 21 16" width="168" height="128" shape-rendering="crispEdges" role="img" aria-label="DLL のロゴ。青いドットの DLL の文字と、緑の逆三角形"><rect x="0" y="4" width="1" height="1" fill="#00e000"/><rect x="3" y="4" width="1" height="1" fill="#00e000"/><rect x="4" y="4" width="1" height="1" fill="#00e000"/><rect x="7" y="4" width="1" height="1" fill="#00e000"/><rect x="10" y="4" width="1" height="1" fill="#00e000"/><rect x="11" y="4" width="1" height="1" fill="#00e000"/><rect x="12" y="4" width="1" height="1" fill="#00e000"/><rect x="13" y="4" width="1" height="1" fill="#00e000"/><rect x="16" y="4" width="1" height="1" fill="#00e000"/><rect x="17" y="4" width="1" height="1" fill="#00e000"/><rect x="18" y="4" width="1" height="1" fill="#00e000"/><rect x="19" y="4" width="1" height="1" fill="#00e000"/><rect x="20" y="4" width="1" height="1" fill="#00e000"/><rect x="3" y="5" width="1" height="1" fill="#00e000"/><rect x="4" y="5" width="1" height="1" fill="#00e000"/><rect x="7" y="5" width="1" height="1" fill="#00e000"/><rect x="10" y="5" width="1" height="1" fill="#00e000"/><rect x="11" y="5" width="1" height="1" fill="#00e000"/><rect x="12" y="5" width="1" height="1" fill="#00e000"/><rect x="13" y="5" width="1" height="1" fill="#00e000"/><rect x="16" y="5" width="1" height="1" fill="#00e000"/><rect x="17" y="5" width="1" height="1" fill="#00e000"/><rect x="18" y="5" width="1" height="1" fill="#00e000"/><rect x="19" y="5" width="1" height="1" fill="#00e000"/><rect x="3" y="6" width="1" height="1" fill="#00e000"/><rect x="4" y="6" width="1" height="1" fill="#00e000"/><rect x="7" y="6" width="1" height="1" fill="#00e000"/><rect x="10" y="6" width="1" height="1" fill="#00e000"/><rect x="11" y="6" width="1" height="1" fill="#00e000"/><rect x="12" y="6" width="1" height="1" fill="#00e000"/><rect x="13" y="6" width="1" height="1" fill="#00e000"/><rect x="16" y="6" width="1" height="1" fill="#00e000"/><rect x="17" y="6" width="1" height="1" fill="#00e000"/><rect x="18" y="6" width="1" height="1" fill="#00e000"/><rect x="6" y="7" width="1" height="1" fill="#00e000"/><rect x="7" y="7" width="1" height="1" fill="#00e000"/><rect x="13" y="7" width="1" height="1" fill="#00e000"/><rect x="16" y="7" width="1" height="1" fill="#00e000"/><rect x="17" y="7" width="1" height="1" fill="#00e000"/><rect x="4" y="8" width="1" height="1" fill="#00e000"/><rect x="5" y="8" width="1" height="1" fill="#00e000"/><rect x="6" y="8" width="1" height="1" fill="#00e000"/><rect x="7" y="8" width="1" height="1" fill="#00e000"/><rect x="13" y="8" width="1" height="1" fill="#00e000"/><rect x="5" y="9" width="1" height="1" fill="#00e000"/><rect x="6" y="9" width="1" height="1" fill="#00e000"/><rect x="7" y="9" width="1" height="1" fill="#00e000"/><rect x="8" y="9" width="1" height="1" fill="#00e000"/><rect x="9" y="9" width="1" height="1" fill="#00e000"/><rect x="10" y="9" width="1" height="1" fill="#00e000"/><rect x="11" y="9" width="1" height="1" fill="#00e000"/><rect x="12" y="9" width="1" height="1" fill="#00e000"/><rect x="13" y="9" width="1" height="1" fill="#00e000"/><rect x="6" y="10" width="1" height="1" fill="#00e000"/><rect x="7" y="10" width="1" height="1" fill="#00e000"/><rect x="8" y="10" width="1" height="1" fill="#00e000"/><rect x="9" y="10" width="1" height="1" fill="#00e000"/><rect x="10" y="10" width="1" height="1" fill="#00e000"/><rect x="11" y="10" width="1" height="1" fill="#00e000"/><rect x="12" y="10" width="1" height="1" fill="#00e000"/><rect x="13" y="10" width="1" height="1" fill="#00e000"/><rect x="14" y="10" width="1" height="1" fill="#00e000"/><rect x="7" y="11" width="1" height="1" fill="#00e000"/><rect x="8" y="11" width="1" height="1" fill="#00e000"/><rect x="9" y="11" width="1" height="1" fill="#00e000"/><rect x="10" y="11" width="1" height="1" fill="#00e000"/><rect x="11" y="11" width="1" height="1" fill="#00e000"/><rect x="12" y="11" width="1" height="1" fill="#00e000"/><rect x="13" y="11" width="1" height="1" fill="#00e000"/><rect x="8" y="12" width="1" height="1" fill="#00e000"/><rect x="9" y="12" width="1" height="1" fill="#00e000"/><rect x="10" y="12" width="1" height="1" fill="#00e000"/><rect x="11" y="12" width="1" height="1" fill="#00e000"/><rect x="12" y="12" width="1" height="1" fill="#00e000"/><rect x="9" y="13" width="1" height="1" fill="#00e000"/><rect x="10" y="13" width="1" height="1" fill="#00e000"/><rect x="11" y="13" width="1" height="1" fill="#00e000"/><rect x="10" y="14" width="1" height="1" fill="#00e000"/><rect x="1" y="1" width="1" height="1" fill="#1a1aff"/><rect x="2" y="1" width="1" height="1" fill="#1a1aff"/><rect x="3" y="1" width="1" height="1" fill="#1a1aff"/><rect x="4" y="1" width="1" height="1" fill="#1a1aff"/><rect x="5" y="1" width="1" height="1" fill="#1a1aff"/><rect x="1" y="2" width="1" height="1" fill="#1a1aff"/><rect x="2" y="2" width="1" height="1" fill="#1a1aff"/><rect x="5" y="2" width="1" height="1" fill="#1a1aff"/><rect x="6" y="2" width="1" height="1" fill="#1a1aff"/><rect x="8" y="2" width="1" height="1" fill="#1a1aff"/><rect x="9" y="2" width="1" height="1" fill="#1a1aff"/><rect x="1" y="3" width="1" height="1" fill="#1a1aff"/><rect x="2" y="3" width="1" height="1" fill="#1a1aff"/><rect x="5" y="3" width="1" height="1" fill="#1a1aff"/><rect x="6" y="3" width="1" height="1" fill="#1a1aff"/><rect x="8" y="3" width="1" height="1" fill="#1a1aff"/><rect x="9" y="3" width="1" height="1" fill="#1a1aff"/><rect x="14" y="3" width="1" height="1" fill="#1a1aff"/><rect x="15" y="3" width="1" height="1" fill="#1a1aff"/><rect x="1" y="4" width="1" height="1" fill="#1a1aff"/><rect x="2" y="4" width="1" height="1" fill="#1a1aff"/><rect x="5" y="4" width="1" height="1" fill="#1a1aff"/><rect x="6" y="4" width="1" height="1" fill="#1a1aff"/><rect x="8" y="4" width="1" height="1" fill="#1a1aff"/><rect x="9" y="4" width="1" height="1" fill="#1a1aff"/><rect x="14" y="4" width="1" height="1" fill="#1a1aff"/><rect x="15" y="4" width="1" height="1" fill="#1a1aff"/><rect x="1" y="5" width="1" height="1" fill="#1a1aff"/><rect x="2" y="5" width="1" height="1" fill="#1a1aff"/><rect x="5" y="5" width="1" height="1" fill="#1a1aff"/><rect x="6" y="5" width="1" height="1" fill="#1a1aff"/><rect x="8" y="5" width="1" height="1" fill="#1a1aff"/><rect x="9" y="5" width="1" height="1" fill="#1a1aff"/><rect x="14" y="5" width="1" height="1" fill="#1a1aff"/><rect x="15" y="5" width="1" height="1" fill="#1a1aff"/><rect x="1" y="6" width="1" height="1" fill="#1a1aff"/><rect x="2" y="6" width="1" height="1" fill="#1a1aff"/><rect x="5" y="6" width="1" height="1" fill="#1a1aff"/><rect x="6" y="6" width="1" height="1" fill="#1a1aff"/><rect x="8" y="6" width="1" height="1" fill="#1a1aff"/><rect x="9" y="6" width="1" height="1" fill="#1a1aff"/><rect x="14" y="6" width="1" height="1" fill="#1a1aff"/><rect x="15" y="6" width="1" height="1" fill="#1a1aff"/><rect x="1" y="7" width="1" height="1" fill="#1a1aff"/><rect x="2" y="7" width="1" height="1" fill="#1a1aff"/><rect x="3" y="7" width="1" height="1" fill="#1a1aff"/><rect x="4" y="7" width="1" height="1" fill="#1a1aff"/><rect x="5" y="7" width="1" height="1" fill="#1a1aff"/><rect x="8" y="7" width="1" height="1" fill="#1a1aff"/><rect x="9" y="7" width="1" height="1" fill="#1a1aff"/><rect x="10" y="7" width="1" height="1" fill="#1a1aff"/><rect x="11" y="7" width="1" height="1" fill="#1a1aff"/><rect x="12" y="7" width="1" height="1" fill="#1a1aff"/><rect x="14" y="7" width="1" height="1" fill="#1a1aff"/><rect x="15" y="7" width="1" height="1" fill="#1a1aff"/><rect x="8" y="8" width="1" height="1" fill="#1a1aff"/><rect x="9" y="8" width="1" height="1" fill="#1a1aff"/><rect x="10" y="8" width="1" height="1" fill="#1a1aff"/><rect x="11" y="8" width="1" height="1" fill="#1a1aff"/><rect x="12" y="8" width="1" height="1" fill="#1a1aff"/><rect x="14" y="8" width="1" height="1" fill="#1a1aff"/><rect x="15" y="8" width="1" height="1" fill="#1a1aff"/><rect x="16" y="8" width="1" height="1" fill="#1a1aff"/><rect x="17" y="8" width="1" height="1" fill="#1a1aff"/><rect x="18" y="8" width="1" height="1" fill="#1a1aff"/><rect x="14" y="9" width="1" height="1" fill="#1a1aff"/><rect x="15" y="9" width="1" height="1" fill="#1a1aff"/><rect x="16" y="9" width="1" height="1" fill="#1a1aff"/><rect x="17" y="9" width="1" height="1" fill="#1a1aff"/><rect x="18" y="9" width="1" height="1" fill="#1a1aff"/></svg>
+<h1>DLL のページへようこそ</h1>
+<p class="lede">SKK の次の入力メソッド。<br>打ち方は SKK のまま、変換候補を文脈で選びます。</p>
+<div class="kb" aria-label="S の右隣が D、K の右隣が L"><b>S</b>→<b class="to">D</b>　<b>K</b>→<b class="to">L</b>　<b>K</b>→<b class="to">L</b></div>
+<p class="small">S と K を、QWERTY でひとつ右へ。だから DLL。</p>
 </div>
-</div></section>
-<section class="band dark" id="lineage"><div class="wrap">
-  <h2>SKK の系譜に連なる</h2>
-  <p class="sub">変換の起点を人が決めるという SKK の考え方は、Emacs の上で生まれ、ライブラリになり、デスクトップの入力メソッドになりました。DLL はその流れの先に立っています。</p>
-  <div class="tree" id="tree"></div>
-  <div class="keep">
-    <p><b>区切りは自分で決める</b>大文字で変換を始め、送り仮名も大文字で示す。SKK の打ち方をそのまま使えます。</p>
-    <p><b>辞書は SKK 辞書</b>SKK-JISYO.L も、手元のユーザー辞書も、dictionary_list の形式もそのままです。</p>
-    <p><b>いつでも戻れる</b>SKK と並べて登録できます。Ctrl+Space ひとつで切り替えられます。</p>
-  </div>
-</div></section>
 
-<section class="band" id="install"><div class="wrap">
-  <h2>導入</h2>
-  <p class="sub">fcitx5 のアドオンとして動きます。Linux でソースからビルドします。</p>
-  <div class="inst">
-    <div>
-      <h3>必要なもの</h3>
-      <ul>
-        <li>fcitx5 5.1.12 以降（開発用ヘッダーを含む）</li>
-        <li>libskk と SKK 辞書（SKK-JISYO.L）</li>
-        <li>Rust（cargo）、CMake、C++ コンパイラー、gettext</li>
-      </ul>
-      <h3 style="margin-top:24px">モデル</h3>
-      <p class="sub" style="margin:0">Wikipedia から作る文字モデルと、Mozc の辞書から作る単語コストの表を <code>~/.local/share/fcitx5/dll/</code> に置くと、使い始めから文脈が効きます。作り方は README にあります。</p>
-    </div>
-    <div class="code"><button class="copy" type="button" data-for="cmd">コピー</button><pre id="cmd">git clone https://github.com/ikegam/fcitx5-dll.git
+<div class="ticker" aria-hidden="true"><span>区切りは人が入れる。選ぶのは DLL が引き受ける。SKK の打ち方のまま、変換候補を文脈で選ぶ入力メソッド DLL を公開しました。</span></div>
+
+<table class="menu"><tr>
+<td><a href="#news">新着情報</a></td>
+<td><a href="#demo">変換の例</a></td>
+<td><a href="#good">いいところ</a></td>
+<td><a href="#history">SKK の歴史と感謝</a></td>
+<td><a href="#install">導入</a></td>
+<td><a href="#links">リンク集</a></td>
+</tr></table>
+
+<h2 id="news">新着情報</h2>
+<ul class="news">
+<li>2026.12.05　自分で選んだ語を大事にするようになりました <span class="new">NEW!</span></li>
+<li>2026.12.05　アプリをまたいで、最近打った語を覚えるようになりました <span class="new">NEW!</span></li>
+<li>2026.12.05　確定してすぐ消した誤変換は、覚えないようになりました</li>
+<li>2026.12.05　送り仮名まで見て候補を選ぶようになりました</li>
+<li>2026.12.05　DLL を公開しました</li>
+</ul>
+
+<h2 id="demo">変換の例</h2>
+<p>SKK では、変換の区切りと送り仮名を自分で入れます。だから迷いは「同じ読みのどれを選ぶか」だけ。DLL はカーソルの前後の文を読んで、いちばん自然につながる候補を先頭に出します。</p>
+<table class="t">
+<tr><th>前の文</th><th>打つキー</th><th>DLL の1番目</th><th>辞書の順番</th></tr>
+<tr><td>喉が</td><td class="keys">K a w a K u</td><td class="hit">渇く</td><td>乾く　渇く</td></tr>
+<tr><td>洗濯物が</td><td class="keys">K a w a K u</td><td class="hit">乾く</td><td>乾く　渇く</td></tr>
+<tr><td>絵を</td><td class="keys">K a K u</td><td class="hit">描く</td><td>書く　掛く　欠く</td></tr>
+<tr><td>研究</td><td class="keys">K i k a n SPC</td><td class="hit">機関</td><td>期間　機関　基幹</td></tr>
+<tr><td>病院の</td><td class="keys">I s i SPC</td><td class="hit">医師</td><td>石　医師　意思</td></tr>
+<tr><td>母校の</td><td class="keys">K o u k a SPC</td><td class="hit">校歌</td><td>効果　高価　校歌</td></tr>
+<tr><td>非常に（な）</td><td class="keys">K o u k a SPC</td><td class="hit">高価</td><td>効果　高価　校歌</td></tr>
+<tr><td>とても（だ）</td><td class="keys">I g a i SPC</td><td class="hit">意外</td><td>以外　意外　遺骸</td></tr>
+<tr><td>博士</td><td class="keys">K a t e i SPC</td><td class="hit">課程</td><td>家庭　過程　課程</td></tr>
+</table>
+<p class="small">どれも実際に変換した結果です。手で正解をつけた同音語の変換では、1番目に正解が来たのが辞書の順番のままで 11/24、DLL で 20/24 でした。</p>
+
+<h2 id="good">DLL のいいところ</h2>
+<ul class="good">
+<li><b>SKK のまま。</b>キー操作も、SKK 辞書も、ユーザー辞書もそのまま。変わるのは候補の順番だけです。</li>
+<li><b>送り仮名まで読む。</b><span class="keys">KiMa</span> と打てば「決ま」として、決まる・決まりの重みで選びます。「IMEはDLLで」の後は 決まり、「手で」の後は 入れる。</li>
+<li><b>自分で選んだ語を大事にする。</b>ユーザー辞書で選んだことのある語は、世の中での使われ方に負けません。</li>
+<li><b>アプリをまたいで覚える。</b>さっき別のアプリで打った語を、次の変換で先に出します。履歴はメモリの中だけ。パスワード欄の入力は覚えません。</li>
+<li><b>間違いは覚えない。</b>誤変換を確定してすぐ消せば、その誤りは学習されません。学習結果はこの PC の中だけです。</li>
+<li><b>一瞬で並べ替える。</b>Rust で書いたコアが、候補ひと揃いを平均 0.06 ミリ秒で並べ替えます。</li>
+<li><b>選んだ理由がわかる。</b>ニューラルネットは使わず、数えた統計と辞書だけで決めます。同じ入力なら、いつも同じ結果です。</li>
+</ul>
+
+<h2 id="history">SKK の歴史と感謝</h2>
+<div class="respect">
+<p>1987年、東北大学の佐藤雅彦先生が SKK を作られました。かな漢字変換の起点を、機械に推測させるのではなく、人が自分の手で決める。シンプルで、強く、美しい考え方です。</p>
+<p>その考え方は、Emacs の上で磨かれ、ライブラリになり、デスクトップの入力メソッドになって、四十年近く受け継がれてきました。DLL は、その流れの先に、ひとつ石を置かせてもらうものです。</p>
+<p>佐藤雅彦先生に、そして SKK の歴史を紡いできたすべての人に、敬意と感謝を。</p>
+</div>
+<table class="t">
+<tr><th>年</th><th>名前</th><th>できごと</th></tr>
+<tr><td>1987</td><td>SKK</td><td>佐藤雅彦先生が東北大学で作られた、Emacs 上のかな漢字変換。</td></tr>
+<tr><td></td><td>DDSKK</td><td>Daredevil SKK。Emacs で育ち続ける本流。</td></tr>
+<tr><td></td><td>SKK 辞書</td><td>SKK-JISYO.L をはじめ、たくさんの人の手で編まれてきた辞書。</td></tr>
+<tr><td></td><td>libskk</td><td>SKK の変換を、デスクトップから使えるライブラリに。</td></tr>
+<tr><td></td><td>fcitx5-skk</td><td>libskk を fcitx5 の入力メソッドに。DLL の土台。</td></tr>
+<tr><td>2026</td><td><b>DLL</b></td><td>SKK の打ち方に、文脈で選ぶ候補を。</td></tr>
+</table>
+<p>DLL は、次のみなさんの仕事の上に立っています。</p>
+<ul class="news">
+<li>SKK を生んだ佐藤雅彦先生</li>
+<li>DDSKK を育て続ける SKK Development Team（skk-dev）のみなさん</li>
+<li>SKK 辞書を編んできたみなさん</li>
+<li>libskk を書いた Daiki Ueno さん</li>
+<li>fcitx5 と fcitx5-skk の開発者のみなさん</li>
+<li>Mozc の辞書を公開している開発チームのみなさん</li>
+<li>Wikipedia を書いてきたみなさん</li>
+<li>そして、SKK を使い、語り、受け継いできたすべての人</li>
+</ul>
+<p class="small">ページ上のロゴは、DDSKK のロゴ（skk.xpm）へのオマージュとして描きました。</p>
+
+<h2 id="install">導入</h2>
+<p>fcitx5 のアドオンとして動きます。Linux でソースからビルドします。</p>
+<p><b>必要なもの：</b>fcitx5 5.1.12 以降（開発用ヘッダーを含む）、libskk と SKK 辞書（SKK-JISYO.L）、Rust（cargo）、CMake、C++ コンパイラー、gettext</p>
+<pre>git clone https://github.com/ikegam/fcitx5-dll.git
 cd fcitx5-dll
 cmake -B build -DCMAKE_INSTALL_PREFIX=/usr
 cmake --build build
-sudo cmake --install build</pre></div>
-  </div>
-</div></section>
+sudo cmake --install build</pre>
+<p>Wikipedia から作る文字モデルと、Mozc の辞書から作る単語コストの表を <code>~/.local/share/fcitx5/dll/</code> に置くと、使い始めから文脈が効きます。作り方としくみの詳しい説明は <a href="https://github.com/ikegam/fcitx5-dll#readme">README</a> にあります。</p>
 
-<footer><span>DLL · GPL-3.0-or-later</span><span>Windows の Dynamic Link Library とは関係ありません。Linux では dll.so です。</span><span>SKK、libskk、fcitx5-skk、Mozc の作者のみなさんに感謝します</span></footer>
+<h2 id="links">リンク集</h2>
+<ul class="news">
+<li><a href="https://github.com/ikegam/fcitx5-dll">DLL（GitHub）</a></li>
+<li><a href="https://github.com/skk-dev/ddskk">DDSKK</a></li>
+<li><a href="https://github.com/skk-dev/dict">SKK 辞書</a></li>
+<li><a href="https://github.com/ueno/libskk">libskk</a></li>
+<li><a href="https://github.com/fcitx/fcitx5-skk">fcitx5-skk</a></li>
+<li><a href="https://github.com/google/mozc">Mozc</a></li>
+</ul>
 
-<script>
-{
-  const rows = ["QWERTYUIOP", "ASDFGHJKL;", "ZXCVBNM,./"];
-  const to = new Set(["D", "L"]), from = new Set(["S", "K"]);
-  rows.forEach((r, i) => {
-    document.getElementById("r" + (i + 1)).innerHTML = [...r].map(k => {
-      const cls = i === 1 && to.has(k) ? "to" : i === 1 && from.has(k) ? "from" : "";
-      return `<div class="key ${cls}">${k}</div>`;
-    }).join("");
-  });
+<hr>
+<div class="foot">
+このページはリンクフリーです。<br>
+Since 2026.12.05　／　DLL · GPL-3.0-or-later<br>
+Windows の Dynamic Link Library とは関係ありません。Linux では dll.so です。
+</div>
 
-  const cases = [
-{ done: "喉が", hi: "渇", rest: "く", keys: "K a w a K u", cands: ["渇く", "乾く"], dict: ["乾く", "渇く"] },
-{ done: "洗濯物が", hi: "乾", rest: "く", keys: "K a w a K u", cands: ["乾く", "渇く"], dict: ["乾く", "渇く"] },
-{ done: "絵を", hi: "描", rest: "く", keys: "K a K u", cands: ["描く", "書く", "欠く"], dict: ["書く", "掛く", "欠く"] },
-{ done: "研究", hi: "機関", rest: "", keys: "K i k a n SPC", cands: ["機関", "基幹", "期間"], dict: ["期間", "機関", "基幹"] },
-{ done: "病院の", hi: "医師", rest: "", keys: "I s i SPC", cands: ["医師", "遺志", "意思"], dict: ["石", "医師", "意思"] },
-{ done: "母校の", hi: "校歌", rest: "", keys: "K o u k a SPC", cands: ["校歌", "高価", "高架"], dict: ["効果", "高価", "校歌"] },
-{ done: "非常に", hi: "高価", rest: "", after: "な", keys: "K o u k a SPC", cands: ["高価", "効果", "硬化"], dict: ["効果", "高価", "校歌"] },
-{ done: "とても", hi: "意外", rest: "", after: "だ", keys: "I g a i SPC", cands: ["意外", "以外", "遺骸"], dict: ["以外", "意外", "遺骸"] },
-{ done: "博士", hi: "課程", rest: "", keys: "K a t e i SPC", cands: ["課程", "家庭", "河底"], dict: ["家庭", "過程", "課程"] }
-];
-  document.getElementById("cases").innerHTML = cases.map(c => `
-    <div class="case">
-      <div class="line"><span class="done">${c.done}</span><span class="pre">▼<em>${c.hi}</em>${c.rest}</span>${c.after ? `<span class="done">${c.after}</span>` : ""}</div>
-      <ul class="cands">${c.cands.map(x => `<li>${x}</li>`).join("")}</ul>
-      <p class="dict">辞書の順番：${c.dict.join("　")}</p>
-      <div class="keys">${c.keys}</div>
-    </div>`).join("");
-
-  const tree = [
-    { yr: "1987", name: "SKK", text: "佐藤雅彦氏が東北大学で作った、Emacs 上のかな漢字変換。" },
-    { yr: "", name: "DDSKK", text: "Daredevil SKK。Emacs で育ち続ける本流。" },
-    { yr: "", name: "libskk", text: "SKK の変換をデスクトップから使えるライブラリに。" },
-    { yr: "", name: "fcitx5-skk", text: "libskk を fcitx5 の入力メソッドに。DLL の土台。" },
-    { yr: "2026", name: "DLL", text: "SKK の打ち方に、文脈で選ぶ候補を。", me: true }
-  ];
-  document.getElementById("tree").innerHTML = tree.map(t => `
-    <div class="node${t.me ? " me" : ""}"><span class="yr">${t.yr}</span><b>${t.name}</b><p>${t.text}</p></div>`).join("");
-
-  for (const b of document.querySelectorAll(".copy")) {
-    b.addEventListener("click", async () => {
-      const text = document.getElementById(b.dataset.for).textContent;
-      try { await navigator.clipboard.writeText(text); b.textContent = "コピーしました"; }
-      catch { b.textContent = "選択してコピーしてください"; }
-      setTimeout(() => { b.textContent = "コピー"; }, 2000);
-    });
-  }
-}
-</script>
+</div>
 </body>
 </html>
