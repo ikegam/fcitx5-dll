@@ -72,8 +72,20 @@ void testContextRanking(Instance *instance) {
             uuid, Key("Control+space"), false));
         FCITX_ASSERT(instance->inputMethod(ic) == "dll");
 
-        FCITX_ASSERT(instance->userInterfaceManager().lookupAction(
-            "dll-input-mode-hiragana"));
+        auto *hiragana = instance->userInterfaceManager().lookupAction(
+            "dll-input-mode-hiragana");
+        auto *katakana = instance->userInterfaceManager().lookupAction(
+            "dll-input-mode-katakana");
+        FCITX_ASSERT(hiragana && katakana);
+
+        // Changing the mode shows our own popup, which names DLL.
+        ic->inputPanel().reset();
+        katakana->activate(ic);
+        FCITX_ASSERT(katakana->isChecked(ic));
+        auto info = ic->inputPanel().overlayMessage().toString();
+        FCITX_ASSERT(info.starts_with("DLL")) << info;
+        hiragana->activate(ic);
+        FCITX_ASSERT(hiragana->isChecked(ic));
 
         convertWithContext(instance, frontend, uuid, "喉が", "渇く");
         convertWithContext(instance, frontend, uuid, "洗濯物が", "乾く");

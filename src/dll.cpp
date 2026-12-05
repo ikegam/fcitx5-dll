@@ -10,6 +10,7 @@
 #include <string>
 #include <utility>
 #include <fcitx-utils/capabilityflags.h>
+#include <fcitx-utils/event.h>
 #include <fcitx-utils/keysym.h>
 #include <fcitx-utils/log.h>
 #include <fcitx-utils/macros.h>
@@ -18,6 +19,7 @@
 #include <fcitx-utils/textformatflags.h>
 #include <fcitx-utils/utf8.h>
 #include <fcitx/event.h>
+#include <fcitx/globalconfig.h>
 #include <fcitx/inputcontext.h>
 #include <fcitx/inputcontextmanager.h>
 #include <fcitx/inputmethodentry.h>
@@ -489,6 +491,10 @@ void DllIMState::commitOutput() {
 void DllIMState::updateUI() {
     auto &inputPanel = ic_->inputPanel();
     inputPanel.reset();
+    if (modeInfoVisible_) {
+        // Shown only while the panel has nothing else to show.
+        inputPanel.setOverlayMessage(modeInfo_);
+    }
     if (dll_state_page_visible(core_)) {
         inputPanel.setCandidateList(
             std::make_unique<DllFcitxCandidateList>(engine_, ic_));
@@ -509,8 +515,34 @@ void DllIMState::updateInputMode() {
     }
     engine_->modeAction()->update(ic_);
     if (ic_->hasFocus()) {
-        engine_->instance()->showInputMethodInformation(ic_);
+        showModeInfo();
     }
+}
+
+void DllIMState::showModeInfo() {
+    auto *instance = engine_->instance();
+    const int duration = *engine_->config().modeInfoDuration;
+    if (duration <= 0 || !instance->globalConfig().showInputMethodInformation()) {
+        return;
+    }
+    const auto *status = modeStatus(engine_, ic_);
+    if (!status) {
+        return;
+    }
+    modeInfo_ = Text(stringutils::concat("DLL  ", status->label, "  ",
+                                         _(status->description)));
+    modeInfoTimer_ = instance->eventLoop().addTimeEvent(
+        CLOCK_MONOTONIC,
+        now(CLOCK_MONOTONIC) + static_cast<uint64_t>(duration) * 1000, 0,
+        [this](EventSourceTime * /*source*/, uint64_t /*usec*/) {
+            modeInfoVisible_ = false;
+            ic_->inputPanel().setOverlayMessage(Text());
+            ic_->updateUserInterface(UserInterfaceComponent::InputPanel);
+            return true;
+        });
+    modeInfoVisible_ = true;
+    ic_->inputPanel().setOverlayMessage(modeInfo_);
+    ic_->updateUserInterface(UserInterfaceComponent::InputPanel);
 }
 
 void DllIMState::setInputMode(int mode) {

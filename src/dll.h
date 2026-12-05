@@ -16,6 +16,7 @@
 #include <fcitx-config/enum.h>
 #include <fcitx-config/iniparser.h>
 #include <fcitx-config/option.h>
+#include <fcitx-utils/eventloopinterface.h>
 #include <fcitx-utils/i18n.h>
 #include <fcitx-utils/key.h>
 #include <fcitx/action.h>
@@ -108,6 +109,11 @@ FCITX_CONFIGURATION(
         this, "DictionaryOrderWeight",
         _("Weight of dictionary order against context (x10)"), 10,
         IntConstrain(0, 100)};
+    Option<int, IntConstrain> modeInfoDuration{
+        this, "ModeInfoDuration",
+        _("How long to show the input mode after it changes (ms, 0 to "
+          "disable)"),
+        2500, IntConstrain(0, 10000)};
     Option<int, IntConstrain> userWeight{
         this, "UserModelWeight",
         _("Weight of learned text against the base model"), 4,
@@ -146,10 +152,15 @@ private:
     void syncSurrounding();
     void commitOutput();
     void updateInputMode();
+    void showModeInfo();
 
     DllIMEngine *engine_;
     InputContext *ic_;
     DllState *core_;
+    // Our own mode popup: fcitx5's disappears after a fixed, short time.
+    Text modeInfo_;
+    std::unique_ptr<EventSourceTime> modeInfoTimer_;
+    bool modeInfoVisible_ = false;
 };
 
 class DllIMEngine final : public InputMethodEngineV2 {
