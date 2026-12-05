@@ -10,14 +10,18 @@ S と K を QWERTY でひとつ右へずらして DLL。
 
 - 入力と辞書引きは [libskk](https://github.com/ueno/libskk) がこれまでどおり担当します。SKK のキー操作も、SKK 辞書も、`dictionary_list` の形式もそのままです。
 - 候補が出たところで、Rust で書いた文字 n-gram モデルが候補を並べ替えます。使う文脈は、カーソルの前の文、送り仮名、カーソルの後ろの数文字です。
-- 候補の点数は `log P(候補 | 文脈) − log P(候補) − w·log(1 + 辞書での順位)` です。単語そのものの頻度は辞書の順番（ユーザー辞書の最近使った順を含む）に任せ、文脈がはっきり指すときだけ順番を変えます。
+- 候補の点数は `文脈とのつながり + 0.25 × 語の頻度 − log(1 + 辞書での順位)` です。
+  - 文脈とのつながり: 文脈があるときとないときの、候補の尤度の差です。文脈と候補をまたぐ n-gram が見つからなければちょうど 0 で、辞書の順番が残ります。
+  - 語の頻度: Mozc の辞書の単語コストから見積もります（表がなければ文字モデルから）。
+  - 辞書での順位: SKK 辞書の順番で、ユーザー辞書の最近使った順を含みます。
+- ニューラルネットは使いません。数えた統計と辞書だけで決まります。
 - 確定した文から手元で学習し、`~/.local/share/fcitx5/dll/user.ngram` に保存します。パスワード欄では学習しません。
 
 ## 構成
 
 | 場所 | 中身 |
 | --- | --- |
-| `rust/` | コア（libskk の FFI、n-gram モデル、並べ替え、C API）、`dll-train`、`dll-corpus` |
+| `rust/` | コア（libskk の FFI、n-gram モデル、並べ替え、C API）、`dll-train`、`dll-corpus`、`dll-words` |
 | `src/` | fcitx5 のアドオン。fcitx5 とコアをつなぐ薄い C++ の層（fcitx5-skk が土台） |
 | `test/` | fcitx5 のテストフロントエンドを使った結合テスト |
 | `docs/` | 公式ページ（GitHub Pages） |
@@ -46,25 +50,38 @@ cd build && ctest --output-on-failure
 
 モデルは DLL に同梱していません。自分で作って `~/.local/share/fcitx5/dll/base.ngram` に置いてください（全ユーザー向けなら `/usr/share/fcitx5/dll/base.ngram`）。
 
-### 日本語版 Wikipedia から作る
+### 日本語版 Wikipedia の「秀逸な記事」「良質な記事」から作る
 
-Wikipedia の CirrusSearch ダンプには、記事の本文がプレーンテキストで入っています。ダンプ全体は 10GB を超えますが、`dll-corpus` は必要な量を取り出したところで止まるので、全部はダウンロードしません。
+査読を経たよく書かれた記事（約2,650本）だけを使います。題名の一覧は API から取り（リクエスト数回）、本文は CirrusSearch ダンプから題名で抜き出します。ダンプは 10GB を超え、全体を読むので、回線によって1〜2時間かかります。記事本文を API で大量に取るのは、Wikimedia のレート制限に当たるのでやめてください。
 
 ```sh
-# 1. 最新のダンプの日付を確かめる（例: 20251229）
+# 1. 題名の一覧を取る
+dll-corpus --list-titles --category 秀逸な記事 --category 良質な記事 > titles.txt
+
+# 2. 最新のダンプの日付を確かめる（例: 20251229）
 curl -s https://dumps.wikimedia.org/other/cirrussearch/ | grep -o 'href="[0-9]*/"' | sort | tail -1
 
-# 2. 本文を 400MB 取り出す（回線によって数分から数十分）
+# 3. ダンプから本文を抜き出す
 DATE=20251229
 curl -sL https://dumps.wikimedia.org/other/cirrussearch/$DATE/jawiki-$DATE-cirrussearch-content.json.gz \
-  | gzip -dc | dll-corpus --limit 400M > jawiki.txt
+  | gzip -dc | dll-corpus --titles titles.txt > corpus.txt
 
-# 3. モデルを作る
-dll-train -o ~/.local/share/fcitx5/dll/base.ngram jawiki.txt
-
-# 4. fcitx5 を再起動して読み込ませる
-fcitx5 -r -d
+# 4. 文字モデルを作る
+dll-train -o ~/.local/share/fcitx5/dll/base.ngram corpus.txt
 ```
+
+全記事から手早く作るなら、`--titles` を付けずに `--limit 400M` で先頭から取り出すこともできます。
+
+### Mozc の単語コスト
+
+候補そのものがどれだけ使われる語かは、Mozc のオープンソース辞書（IPAdic 由来、BSD 系のライセンス）の単語コストで見積もります。
+
+```sh
+git clone --depth 1 https://github.com/google/mozc.git
+dll-words -o ~/.local/share/fcitx5/dll/words.bin mozc/src/data/dictionary_oss/dictionary*.txt
+```
+
+置いたら fcitx5 を再起動します（`fcitx5 -r -d`）。
 
 `dll-train` の主なオプション:
 
