@@ -25,7 +25,6 @@ use std::path::Path;
 
 /// Characters of history before a verb.
 pub const HISTORY: usize = 3;
-const SMOOTHING: f64 = 10.0;
 
 #[derive(Debug, Clone)]
 pub struct WordStarts {
@@ -92,6 +91,45 @@ fn tail(s: &str, n: usize) -> &str {
     }
 }
 
+/// Keep a count map under `max` entries while counting a large corpus:
+/// drop the rarest entries (those seen once, then twice, …) until at most
+/// half of `max` remain. Totals (keys starting with a tab) are kept.
+pub fn trim_counts(grams: &mut HashMap<String, u32>, max: usize) {
+    let mut floor = 1;
+    while grams.len() > max / 2 {
+        grams.retain(|k, n| *n > floor || k.starts_with('\t'));
+        floor += 1;
+    }
+}
+
+/// The finished table: counts seen at least `min_count` times (totals,
+/// keys starting with a tab, always), plus for every context the number of
+/// different words seen after it, as `context\t*`. A key is a context and
+/// a word joined by tabs; the context is its first `context_fields`
+/// fields. The number of types is the Witten-Bell smoothing weight: a
+/// context followed by many different words often meets a new one.
+pub(crate) fn finish_counts(grams: HashMap<String, u32>, min_count: u32, context_fields: usize) -> NgramCounts {
+    let mut types: HashMap<String, u32> = HashMap::new();
+    for k in grams.keys() {
+        let fields: Vec<&str> = k.split('\t').collect();
+        if fields.len() == context_fields + 1 && !fields[context_fields].is_empty() {
+            *types.entry(fields[..context_fields].join("\t")).or_default() += 1;
+        }
+    }
+    let mut table = NgramCounts::new(1);
+    for (ctx, t) in types {
+        if grams.get(&format!("{ctx}\t")).or(grams.get(&ctx)).is_some_and(|&n| n >= min_count) || ctx.starts_with('\t') || ctx.is_empty() {
+            table.set(&format!("{ctx}\t*"), t);
+        }
+    }
+    for (k, n) in grams {
+        if n >= min_count || k.starts_with('\t') {
+            table.set(&k, n);
+        }
+    }
+    table
+}
+
 /// Counts verb starts while building the table.
 #[derive(Default)]
 pub struct StartCounter {
@@ -110,6 +148,13 @@ impl StartCounter {
         }
     }
 
+    /// See [`trim_counts`].
+    pub fn trim(&mut self, max: usize) {
+        if self.grams.len() > max {
+            trim_counts(&mut self.grams, max);
+        }
+    }
+
     pub fn merge(&mut self, other: StartCounter) {
         for (k, n) in other.grams {
             *self.grams.entry(k).or_default() += n;
@@ -119,13 +164,9 @@ impl StartCounter {
     /// Drop counts seen fewer than `min_count` times (those without history
     /// are kept).
     pub fn finish(self, min_count: u32) -> WordStarts {
-        let mut table = NgramCounts::new(1);
-        for (k, n) in self.grams {
-            if n >= min_count || k.starts_with('\t') {
-                table.set(&k, n);
-            }
+        WordStarts {
+            table: finish_counts(self.grams, min_count, 1),
         }
-        WordStarts { table }
     }
 }
 
@@ -177,7 +218,9 @@ impl WordStarts {
                 break;
             }
             seen = true;
-            p = (self.count_any(h, verbs) + SMOOTHING * p) / (hc + SMOOTHING);
+            // Witten-Bell: as many pseudo-counts as different verbs seen.
+            let types = self.count(&format!("{h}\t*")).max(1.0);
+            p = (self.count_any(h, verbs) + types * p) / (hc + types);
         }
         seen.then(|| p.ln() - p_verb.ln())
     }
@@ -233,6 +276,15 @@ mod tests {
         assert!(base_keys("見", 'て').contains(&"見る".to_string()));
         assert!(base_keys("入", 'れ').contains(&"入れ".to_string()));
         assert!(base_keys("高", 'く').contains(&"高い".to_string()));
+    }
+
+    #[test]
+    fn trimming_drops_the_rarest() {
+        let mut m: HashMap<String, u32> =
+            [("a\tx", 1), ("b\tx", 2), ("c\tx", 5), ("\tx", 1)].into_iter().map(|(k, n)| (k.to_string(), n)).collect();
+        trim_counts(&mut m, 4);
+        assert_eq!(m.len(), 2, "{m:?}");
+        assert!(m.contains_key("c\tx") && m.contains_key("\tx"));
     }
 
     #[test]

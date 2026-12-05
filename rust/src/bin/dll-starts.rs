@@ -93,14 +93,16 @@ fn main() -> ExitCode {
     let mut output: Option<PathBuf> = None;
     let mut links_output: Option<PathBuf> = None;
     let mut min_count = 2;
+    let mut max_live: usize = 6_000_000;
     let mut inputs = Vec::new();
     let mut args = std::env::args().skip(1);
-    let usage = "usage: dll-starts -d system.dic -o OUTPUT [-l LINKS] [-m MIN_COUNT] TEXT...";
+    let usage = "usage: dll-starts -d system.dic -o OUTPUT [-l LINKS] [-m MIN_COUNT] [--max-live N] TEXT...";
     while let Some(a) = args.next() {
         match a.as_str() {
             "-d" => dict = args.next().map(PathBuf::from),
             "-o" => output = args.next().map(PathBuf::from),
             "-l" => links_output = args.next().map(PathBuf::from),
+            "--max-live" => max_live = args.next().and_then(|m| m.parse().ok()).unwrap_or(max_live),
             "-m" => min_count = args.next().and_then(|m| m.parse().ok()).unwrap_or(2),
             "-h" | "--help" => {
                 println!("{usage}");
@@ -140,6 +142,9 @@ fn main() -> ExitCode {
                     for line in &batch {
                         count_line(&mut worker, line, &mut starts, &mut links);
                     }
+                    // Each worker keeps at most max_live entries per table.
+                    starts.trim(max_live);
+                    links.trim(max_live);
                 }
                 (starts, links)
             })

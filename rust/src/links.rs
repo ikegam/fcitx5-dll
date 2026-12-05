@@ -23,7 +23,6 @@ use std::path::Path;
 pub const PARTICLES: [&str; 13] = ["から", "まで", "より", "の", "を", "が", "に", "で", "と", "へ", "は", "も", ""];
 /// Longest first word looked up, in characters.
 pub const MAX_WORD: usize = 8;
-const SMOOTHING: f64 = 10.0;
 
 #[derive(Debug, Clone)]
 pub struct WordLinks {
@@ -48,6 +47,13 @@ impl LinkCounter {
         }
     }
 
+    /// See [`crate::starts::trim_counts`].
+    pub fn trim(&mut self, max: usize) {
+        if self.grams.len() > max {
+            crate::starts::trim_counts(&mut self.grams, max);
+        }
+    }
+
     pub fn merge(&mut self, other: LinkCounter) {
         for (k, n) in other.grams {
             *self.grams.entry(k).or_default() += n;
@@ -57,13 +63,9 @@ impl LinkCounter {
     /// Drop counts seen fewer than `min_count` times (the particle-only
     /// ones are kept).
     pub fn finish(self, min_count: u32) -> WordLinks {
-        let mut table = NgramCounts::new(1);
-        for (k, n) in self.grams {
-            if n >= min_count || k.starts_with('\t') {
-                table.set(&k, n);
-            }
+        WordLinks {
+            table: crate::starts::finish_counts(self.grams, min_count, 2),
         }
-        WordLinks { table }
     }
 }
 
@@ -126,7 +128,10 @@ impl WordLinks {
         let pc = self.count(&format!("\t{particle}"));
         let p_particle = (self.count_any(&format!("\t{particle}"), next) + 1.0) / (pc + 1.0);
         let wc = self.count(&format!("{word}\t{particle}"));
-        let p = (self.count_any(&format!("{word}\t{particle}"), next) + SMOOTHING * p_particle) / (wc + SMOOTHING);
+        // Witten-Bell: as many pseudo-counts as different words seen after
+        // this word and particle.
+        let types = self.count(&format!("{word}\t{particle}\t*")).max(1.0);
+        let p = (self.count_any(&format!("{word}\t{particle}"), next) + types * p_particle) / (wc + types);
         p.ln() - p_particle.ln()
     }
 }
