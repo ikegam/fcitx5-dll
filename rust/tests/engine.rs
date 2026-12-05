@@ -177,7 +177,8 @@ fn learning_changes_ranking_and_persists() {
     assert_eq!(convert(&state, "合成", "K a w a SPC"), "川");
     state.set_learning(true);
     assert_eq!(pick(&state, "合成", "K a w a SPC", "革"), "革");
-    assert_eq!(convert(&state, "合成", "K a w a SPC"), "革");
+    // Learned once it is still there at the next conversion.
+    assert_eq!(convert(&state, "合成革と合成", "K a w a SPC"), "革");
     f.engine.save();
     assert!(f.dir.join("dll/user.ngram").exists());
 }
@@ -191,4 +192,28 @@ fn learning_off_does_not_learn() {
     state.process_keys("K a w a SPC SPC SPC RET");
     assert_eq!(state.take_output().as_deref(), Some("革"));
     assert_eq!(f.engine.model_stats().1, 0);
+}
+
+#[test]
+fn erased_commit_is_not_learned() {
+    // A wrong conversion the user deletes right away must not be learned.
+    let f = fixture("erase", CORPUS);
+    let state = State::new(f.engine.clone());
+    assert_eq!(pick(&state, "合成", "K a w a SPC", "革"), "革");
+    for _ in 0.."革".chars().count() {
+        assert!(!state.process_key(0xff08, 0), "BackSpace goes to the app");
+    }
+    state.set_surrounding(Some(("合成".into(), String::new())));
+    assert_eq!(convert(&state, "合成", "K a w a SPC"), "川");
+    assert_eq!(f.engine.model_stats().1, 0);
+}
+
+#[test]
+fn commit_gone_from_surrounding_text_is_not_learned() {
+    // Erased some other way (selection, cut): the application no longer
+    // shows it before the cursor.
+    let f = fixture("gone", CORPUS);
+    let state = State::new(f.engine.clone());
+    assert_eq!(pick(&state, "合成", "K a w a SPC", "革"), "革");
+    assert_eq!(convert(&state, "合成", "K a w a SPC"), "川");
 }

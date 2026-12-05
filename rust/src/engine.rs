@@ -372,6 +372,10 @@ pub struct State {
     /// (before cursor, after cursor) as last reported by the application.
     surrounding: RefCell<Option<(String, String)>>,
     learning: Cell<bool>,
+    /// The last commit and its left context, not learned yet: it is learned
+    /// when the next one comes, unless it was erased in between (a wrong
+    /// conversion that the user deletes must not be learned).
+    pending: RefCell<Option<(String, String)>>,
     /// Scores of the last reordering, in dictionary order (for debugging).
     last_scores: RefCell<Vec<(String, rank::Score)>>,
 }
@@ -399,6 +403,7 @@ impl State {
             history: RefCell::new(String::new()),
             surrounding: RefCell::new(None),
             learning: Cell::new(true),
+            pending: RefCell::new(None),
             last_scores: RefCell::new(Vec::new()),
         });
         unsafe {
@@ -457,8 +462,10 @@ impl State {
         self.learning.set(on);
     }
 
-    /// Forget the context (focus moved elsewhere).
+    /// Forget the context (focus moved elsewhere). What was committed last
+    /// stayed, so it is learned now.
     pub fn clear_context(&self) {
+        self.settle_pending();
         self.history.borrow_mut().clear();
         *self.surrounding.borrow_mut() = None;
     }
@@ -485,7 +492,27 @@ impl State {
             let Some(key) = GObj::from_full(key) else {
                 return false;
             };
-            skk_context_process_key_event(self.ctx.as_ptr(), key.as_ptr()) != 0
+            let consumed = skk_context_process_key_event(self.ctx.as_ptr(), key.as_ptr()) != 0;
+            if !consumed && matches!(keysym, KEY_BACKSPACE | KEY_DELETE) {
+                // The application deletes text: the last commit may be
+                // what goes.
+                self.pending.borrow_mut().take();
+            }
+            consumed
+        }
+    }
+
+    /// Learn the pending commit if it is still there.
+    fn settle_pending(&self) {
+        let Some((left, text)) = self.pending.borrow_mut().take() else {
+            return;
+        };
+        let still_there = match self.surrounding.borrow().as_ref() {
+            Some((before, _)) => before.contains(&text),
+            None => true,
+        };
+        if still_there {
+            self.engine.learn(&left, &text);
         }
     }
 
@@ -501,9 +528,9 @@ impl State {
         if out.is_empty() {
             return None;
         }
-        let left = self.left_context();
+        self.settle_pending();
         if self.learning.get() && self.engine.config().learn {
-            self.engine.learn(&left, &out);
+            *self.pending.borrow_mut() = Some((self.left_context(), out.clone()));
         }
         let mut history = self.history.borrow_mut();
         history.push_str(&out);
@@ -628,6 +655,9 @@ impl State {
     }
 
     fn rerank(&self, list: *mut SkkCandidateList) {
+        // The last commit survived until the next conversion: learn it
+        // first, so it counts here already.
+        self.settle_pending();
         unsafe {
             let n = skk_candidate_list_get_size(list);
             if n < 2 {
@@ -710,12 +740,16 @@ impl State {
     }
 }
 
+const KEY_BACKSPACE: u32 = 0xff08;
+const KEY_DELETE: u32 = 0xffff;
+
 fn is_kana(c: char) -> bool {
     matches!(c, '\u{3041}'..='\u{309F}' | '\u{30A0}'..='\u{30FF}' | '\u{FF66}'..='\u{FF9F}')
 }
 
 impl Drop for State {
     fn drop(&mut self) {
+        self.settle_pending();
         unsafe {
             // G_SIGNAL_MATCH_DATA
             g_signal_handlers_disconnect_matched(
