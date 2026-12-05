@@ -10,7 +10,8 @@
 //! answers, also how many each got first. No learning happens.
 //!
 //! `DLL_DISCOUNT` and `DLL_PRIOR` override the ranking parameters;
-//! `DLL_USER` loads a learned model (read only), `DLL_WORDS` a word table,
+//! `DLL_USER` loads a learned model (read only), `DLL_USER_DICT` a copy of
+//! an SKK user dictionary, `DLL_WORDS` a word table,
 //! and `DLL_EXPLAIN` prints each candidate's score by part. A left context written
 //! `before|after` also sets the text after the cursor. A model path of `-` means
 //! no base model. `\n` in the context stands for a line break.
@@ -28,11 +29,18 @@ fn main() {
         .unwrap_or_else(|| "/usr/share/skk/SKK-JISYO.L".into());
     let dir = std::env::temp_dir().join(format!("dll-convert-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(
-        dir.join("dictionary_list"),
-        format!("type=file,file={dict},mode=readonly\n"),
-    )
-    .unwrap();
+    // DLL_USER_DICT: a user dictionary, read from a copy so the original
+    // is never written.
+    let mut list = String::new();
+    if let Some(user) = std::env::var_os("DLL_USER_DICT") {
+        std::fs::copy(user, dir.join("user.dict")).unwrap();
+        list += &format!(
+            "type=file,file={}/user.dict,mode=readwrite\n",
+            dir.display()
+        );
+    }
+    list += &format!("type=file,file={dict},mode=readonly\n");
+    std::fs::write(dir.join("dictionary_list"), list).unwrap();
     let words: Vec<PathBuf> = std::env::var_os("DLL_WORDS")
         .map(PathBuf::from)
         .into_iter()

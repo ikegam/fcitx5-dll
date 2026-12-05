@@ -331,3 +331,13 @@ fn erased_pick_leaves_the_user_dictionary() {
     other.set_learning(false);
     assert_eq!(convert(&other, "合成", "K a w a SPC"), "川");
 }
+
+#[test]
+fn taking_the_first_proposal_is_not_learned() {
+    // DLL proposed 川; taking it says little and must not reinforce it.
+    let f = fixture("proposal", CORPUS);
+    let state = State::new(f.engine.clone());
+    assert_eq!(convert(&state, "合成", "K a w a SPC"), "川");
+    assert_eq!(convert(&state, "合成川と", "K a w a SPC"), "川");
+    assert_eq!(f.engine.model_stats().1, 0);
+}

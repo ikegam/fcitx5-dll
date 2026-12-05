@@ -468,7 +468,8 @@ pub struct State {
     /// when the next one comes, unless it was erased in between (a wrong
     /// conversion that the user deletes must not be learned).
     pending: RefCell<Option<(String, String)>>,
-    /// The candidate list libskk showed last: (midasi, okuri-ari, texts).
+    /// The candidate list shown last: (midasi, okuri-ari, texts in the
+    /// order shown).
     last_list: RefCell<Option<(String, bool, Vec<String>)>>,
     /// The candidate behind the last commit and the text committed. Erased
     /// right away, it is taken back out of the user dictionary.
@@ -675,19 +676,26 @@ impl State {
         // Which candidate this was: the longest one the output starts with
         // (the output adds the okurigana).
         let list = self.last_list.borrow_mut().take();
-        *self.last_pick.borrow_mut() = list.and_then(|(m, o, texts)| {
+        let picked = list.and_then(|(m, o, texts)| {
             texts
-                .into_iter()
-                .filter(|t| out.starts_with(t.as_str()))
-                .max_by_key(|t| t.len())
-                .map(|t| (m, o, t, out.clone()))
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| out.starts_with(t.as_str()))
+                .max_by_key(|(_, t)| t.len())
+                .map(|(i, t)| (i, (m, o, t.clone(), out.clone())))
         });
+        // Taking DLL's first proposal says little (the user may not have
+        // looked, or not minded), and the model already predicted it;
+        // learning it would only let DLL reinforce its own mistakes. A
+        // conversion is learned when the user picked something else.
+        let proposal_taken = matches!(picked, Some((0, _)));
+        *self.last_pick.borrow_mut() = picked.map(|(_, p)| p);
         if !self.learning.get() {
             // Nothing typed in a password field is kept, not even in the
             // user dictionary.
             self.take_back_pick();
         }
-        if self.learning.get() && self.engine.config().learn {
+        if self.learning.get() && self.engine.config().learn && !proposal_taken {
             *self.pending.borrow_mut() = Some((self.left_context(), out.clone()));
         }
         if self.learning.get() {
@@ -834,7 +842,6 @@ impl State {
             let recent = self.engine.recent();
             let midasi_full = cstr_lossy(skk_candidate_get_midasi(items[0]));
             let chosen = self.engine.user_choices(&midasi_full, okuri_entry);
-            *self.last_list.borrow_mut() = Some((midasi_full, okuri_entry, texts.clone()));
             // The midasi is the reading, with the okuri's consonant at the
             // end for okuri-ari entries (かわk).
             let midasi = cstr_lossy(skk_candidate_get_midasi(items[0]));
@@ -875,6 +882,12 @@ impl State {
             *self.last_scores.borrow_mut() = scores
                 .map(|s| texts.iter().cloned().zip(s).collect())
                 .unwrap_or_default();
+            // As shown: the first is what DLL proposed.
+            *self.last_list.borrow_mut() = Some((
+                midasi_full,
+                okuri_entry,
+                order.iter().map(|&j| texts[j].clone()).collect(),
+            ));
             if order.iter().enumerate().any(|(i, &j)| i != j) {
                 let fields: Vec<[CString; 3]> = order
                     .iter()
