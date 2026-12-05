@@ -42,6 +42,16 @@ const COMPACT_MAGIC: &[u8; 8] = b"DLLNGRMB";
 const COMPACT_HEADER: usize = 8 + 4 + 4 + 8 + 8;
 const BACKOFF: f64 = 0.4;
 
+/// Pseudo-count that pulls a context's estimate toward the context-free one.
+const SMOOTHING: f64 = 10.0;
+
+fn smoothing() -> f64 {
+    std::env::var("DLL_SMOOTHING")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(SMOOTHING)
+}
+
 /// Read-only counts in the compact binary layout.
 #[derive(Debug, Clone)]
 struct Compact {
@@ -499,19 +509,26 @@ impl LanguageModel {
             // Backing off to a shorter one is charged as usual once a match
             // is found (a match on more context is stronger evidence), but
             // not when none is: then there is no evidence either way.
-            let mut penalty = 0.0;
-            for skip in 0..from_left {
+            // Interpolate from the context-free estimate up through ever
+            // longer histories that reach into the left context: each level
+            // is smoothed toward the one below, so a few sightings say
+            // little, and a well-seen history that never continues with `c`
+            // (で射 but no で射れ) counts against it. Unseen histories leave
+            // the estimate as it is, so no context means no evidence.
+            let own_score = self.char_score(own, c);
+            let alpha = smoothing();
+            let mut p = own_score.exp();
+            for skip in (0..from_left).rev() {
                 let h: String = hist[skip..].iter().collect();
                 let mut gram = h.clone();
                 gram.push(c);
                 let gc = self.count(&gram);
-                if gc > 0.0 {
-                    let hc = self.count(&h).max(gc);
-                    gain += penalty + (gc / hc).ln() - self.char_score(own, c);
-                    break;
+                let hc = self.count(&h).max(gc);
+                if hc > 0.0 {
+                    p = (gc + alpha * p) / (hc + alpha);
                 }
-                penalty += BACKOFF.ln();
             }
+            gain += p.ln() - own_score;
         }
         gain
     }
@@ -567,11 +584,11 @@ mod tests {
     fn association_is_zero_without_evidence() {
         let mut lm = LanguageModel::empty();
         lm.learn("", "今日は晴れ。");
-        // No gram crosses from the context into either word, so neither
-        // gets anything, however long it is.
-        assert_eq!(lm.association("。", "頭"), 0.0);
-        assert_eq!(lm.association("。", "神戸"), 0.0);
+        // Neither word was ever seen after 。, so both lose the same,
+        // however long they are; with no context nothing changes at all.
+        assert_eq!(lm.association("。", "頭"), lm.association("。", "神戸"));
         assert_eq!(lm.association("", "神戸"), 0.0);
+        assert_eq!(lm.association("ゑ", "神戸"), 0.0);
     }
 
     #[test]

@@ -25,6 +25,36 @@ fn key(reading: &str, surface: &str) -> String {
     format!("{reading}\t{surface}")
 }
 
+/// The entry itself, plus every shorter form that keeps the kanji stem and
+/// part of the trailing hiragana: 決まり (きまり) also gives 決ま (きま).
+/// SKK knows only the okurigana typed so far, so an okuri-ari word is looked
+/// up as its stem plus that start; this way it meets every inflected form.
+fn okuri_prefixes(reading: &str, surface: &str) -> Vec<(String, String)> {
+    let mut out = vec![(reading.to_string(), surface.to_string())];
+    let tail: Vec<char> = surface
+        .chars()
+        .rev()
+        .take_while(|c| matches!(c, '\u{3041}'..='\u{309F}'))
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    let stem = &surface[..surface.len() - tail.iter().map(|c| c.len_utf8()).sum::<usize>()];
+    let tail_str: String = tail.iter().collect();
+    if stem.is_empty() || !reading.ends_with(&tail_str) {
+        return out;
+    }
+    let stem_reading = &reading[..reading.len() - tail_str.len()];
+    if stem_reading.is_empty() {
+        return out;
+    }
+    for k in 1..tail.len() {
+        let t: String = tail[..k].iter().collect();
+        out.push((format!("{stem_reading}{t}"), format!("{stem}{t}")));
+    }
+    out
+}
+
 impl WordCosts {
     pub fn load(path: &Path) -> io::Result<Self> {
         Ok(Self {
@@ -60,10 +90,11 @@ impl WordCosts {
             let Ok(cost) = f[3].parse::<u32>() else {
                 continue;
             };
-            let k = key(f[0], f[4]);
-            best.entry(k)
-                .and_modify(|c| *c = (*c).min(cost))
-                .or_insert(cost);
+            for (reading, surface) in okuri_prefixes(f[0], f[4]) {
+                best.entry(key(&reading, &surface))
+                    .and_modify(|c| *c = (*c).min(cost))
+                    .or_insert(cost);
+            }
         }
         let mut table = NgramCounts::new(1);
         for (k, c) in best {
@@ -101,5 +132,17 @@ mod tests {
         assert_eq!(l.cost("かわく", "渇く"), Some(4006));
         assert_eq!(l.cost("きかん", "期間"), Some(0));
         std::fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn inflected_forms_give_their_okuri_start() {
+        let w = WordCosts::from_mozc_lines([
+            "きまり\t842\t842\t3008\t決まり",
+            "きまる\t837\t837\t3049\t決まる",
+            "きま\t577\t577\t9314\t決ま",
+        ]);
+        assert_eq!(w.cost("きま", "決ま"), Some(3008));
+        assert_eq!(w.cost("きまる", "決まる"), Some(3049));
+        assert_eq!(w.cost("き", "決"), None);
     }
 }

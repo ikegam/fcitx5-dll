@@ -2,11 +2,13 @@
 
 use dll::engine::{Config, Engine, Paths, State};
 use dll::ngram::NgramCounts;
+use dll::words::WordCosts;
 use std::path::PathBuf;
 use std::rc::Rc;
 
 const DICT: &str = ";; -*- coding: utf-8 -*-\n\
 ;; okuri-ari entries.\n\
+きm /来/決/\n\
 かわk /乾/渇/\n\
 ;; okuri-nasi entries.\n\
 かわ /川/皮/革/河/\n\
@@ -28,6 +30,11 @@ impl Drop for Fixture {
 }
 
 fn fixture(name: &str, corpus: &str) -> Fixture {
+    fixture_with_words(name, corpus, &[])
+}
+
+/// With a Mozc-style word table (`reading\tl\tr\tcost\tsurface` lines).
+fn fixture_with_words(name: &str, corpus: &str, mozc: &[&str]) -> Fixture {
     let dir = std::env::temp_dir().join(format!("dll-test-{}-{name}", std::process::id()));
     std::fs::create_dir_all(dir.join("dll")).unwrap();
     std::fs::write(dir.join("dict"), DICT).unwrap();
@@ -47,7 +54,15 @@ fn fixture(name: &str, corpus: &str) -> Fixture {
         dictionary_list: Some(dir.join("dictionary_list")),
         base_models: vec![dir.join("dll/base.ngram")],
         user_model: dir.join("dll/user.ngram"),
-        word_models: vec![],
+        word_models: if mozc.is_empty() {
+            vec![]
+        } else {
+            let path = dir.join("dll/words.bin");
+            WordCosts::from_mozc_lines(mozc.iter().copied())
+                .save(&path)
+                .unwrap();
+            vec![path]
+        },
     };
     let engine = Engine::new(paths, Config::default());
     Fixture { dir, engine }
@@ -66,6 +81,24 @@ fn okurigana_conversion_follows_context() {
     let state = State::new(f.engine.clone());
     assert_eq!(convert(&state, "喉が", "K a w a K u"), "渇く");
     assert_eq!(convert(&state, "洗濯物が", "K a w a K u"), "乾く");
+}
+
+#[test]
+fn okuri_ari_word_frequency_uses_the_okurigana() {
+    // きm with ま typed: 決まる/決まり are common words, 来 only as the
+    // stem of 来る (き). The okurigana must reach the word table even though
+    // the preedit already reads ▼きま when the list is filled.
+    let f = fixture_with_words(
+        "kima",
+        CORPUS,
+        &[
+            "き\t1\t1\t19\t来",
+            "きまり\t1\t1\t3008\t決まり",
+            "きまる\t1\t1\t3049\t決まる",
+        ],
+    );
+    let state = State::new(f.engine.clone());
+    assert_eq!(convert(&state, "IMEはDLLで", "K i M a"), "決ま");
 }
 
 #[test]

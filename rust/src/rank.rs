@@ -87,6 +87,64 @@ fn head(s: &str, n: usize) -> &str {
 ///   character model, and not at all with neither (learned counts alone
 ///   are too sparse to say how common a word is);
 /// - the dictionary order (which carries the user dictionary's recency).
+///
+/// One candidate's score, by part.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Score {
+    pub evidence: f64,
+    pub frequency: f64,
+    pub prior: f64,
+}
+
+impl Score {
+    pub fn total(&self) -> f64 {
+        self.evidence + self.frequency + self.prior
+    }
+}
+
+/// The scores [`rank`] sorts by, or `None` when it would leave the order
+/// alone (fewer than two candidates, or no context).
+pub fn scores(
+    lm: &LanguageModel,
+    words: Option<&WordCosts>,
+    candidates: &[String],
+    ctx: &Context<'_>,
+    opts: &RankOptions,
+) -> Option<Vec<Score>> {
+    let left = tail(ctx.left, opts.max_left);
+    if candidates.len() < 2 || (left.is_empty() && !opts.without_context) {
+        return None;
+    }
+    let right = head(ctx.right, opts.max_right);
+    let weight = 1.0 - opts.frequency_discount;
+    let words = words.filter(|w| !w.is_empty());
+    Some(
+        candidates
+            .iter()
+            .enumerate()
+            .map(|(i, cand)| {
+                let word = format!("{cand}{}", ctx.okuri);
+                let evidence = lm.association(left, &word) + lm.association(&word, right);
+                let frequency = match words {
+                    Some(w) => {
+                        let cost = w
+                            .cost(ctx.reading, &word)
+                            .map_or(opts.missing_word_cost, f64::from);
+                        -cost / opts.word_scale
+                    }
+                    None if !lm.base.is_empty() => lm.score("", &word),
+                    None => 0.0,
+                };
+                Score {
+                    evidence,
+                    frequency: weight * frequency,
+                    prior: -opts.prior_weight * ((1 + i) as f64).ln(),
+                }
+            })
+            .collect(),
+    )
+}
+
 pub fn rank(
     lm: &LanguageModel,
     words: Option<&WordCosts>,
@@ -95,33 +153,9 @@ pub fn rank(
     opts: &RankOptions,
 ) -> Vec<usize> {
     let mut order: Vec<usize> = (0..candidates.len()).collect();
-    let left = tail(ctx.left, opts.max_left);
-    if candidates.len() < 2 || (left.is_empty() && !opts.without_context) {
-        return order;
+    if let Some(scores) = scores(lm, words, candidates, ctx, opts) {
+        order.sort_by(|&a, &b| scores[b].total().total_cmp(&scores[a].total()));
     }
-    let right = head(ctx.right, opts.max_right);
-    let weight = 1.0 - opts.frequency_discount;
-    let words = words.filter(|w| !w.is_empty());
-    let scores: Vec<f64> = candidates
-        .iter()
-        .enumerate()
-        .map(|(i, cand)| {
-            let word = format!("{cand}{}", ctx.okuri);
-            let evidence = lm.association(left, &word) + lm.association(&word, right);
-            let frequency = match words {
-                Some(w) => {
-                    let cost = w
-                        .cost(ctx.reading, &word)
-                        .map_or(opts.missing_word_cost, f64::from);
-                    -cost / opts.word_scale
-                }
-                None if !lm.base.is_empty() => lm.score("", &word),
-                None => 0.0,
-            };
-            evidence + weight * frequency - opts.prior_weight * ((1 + i) as f64).ln()
-        })
-        .collect();
-    order.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]));
     order
 }
 

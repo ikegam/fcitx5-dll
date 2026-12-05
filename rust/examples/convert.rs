@@ -10,7 +10,8 @@
 //! answers, also how many each got first. No learning happens.
 //!
 //! `DLL_DISCOUNT` and `DLL_PRIOR` override the ranking parameters;
-//! `DLL_USER` loads a learned model (read only), `DLL_WORDS` a word table. A model path of `-` means
+//! `DLL_USER` loads a learned model (read only), `DLL_WORDS` a word table,
+//! and `DLL_EXPLAIN` prints each candidate's score by part. A model path of `-` means
 //! no base model. `\n` in the context stands for a line break.
 
 use dll::engine::{Config, Engine, Paths, State};
@@ -68,6 +69,17 @@ fn main() {
             let state = State::new(engine.clone());
             state.set_surrounding(Some((left.replace("\\n", "\n"), String::new())));
             state.process_keys(keys);
+            if std::env::var_os("DLL_EXPLAIN").is_some() && std::rc::Rc::ptr_eq(engine, &dll) {
+                for (t, sc) in state.last_scores() {
+                    eprintln!(
+                        "    {t}: evidence {:.2} frequency {:.2} prior {:.2} = {:.2}",
+                        sc.evidence,
+                        sc.frequency,
+                        sc.prior,
+                        sc.total()
+                    );
+                }
+            }
             state
                 .candidates()
                 .into_iter()

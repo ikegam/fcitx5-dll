@@ -372,6 +372,8 @@ pub struct State {
     /// (before cursor, after cursor) as last reported by the application.
     surrounding: RefCell<Option<(String, String)>>,
     learning: Cell<bool>,
+    /// Scores of the last reordering, in dictionary order (for debugging).
+    last_scores: RefCell<Vec<(String, rank::Score)>>,
 }
 
 impl State {
@@ -397,6 +399,7 @@ impl State {
             history: RefCell::new(String::new()),
             surrounding: RefCell::new(None),
             learning: Cell::new(true),
+            last_scores: RefCell::new(Vec::new()),
         });
         unsafe {
             let cb: unsafe extern "C" fn(*mut SkkCandidateList, gpointer) = on_populated;
@@ -521,6 +524,12 @@ impl State {
         unsafe { skk_context_reset(self.ctx.as_ptr()) }
     }
 
+    /// How the last candidate list was scored, in dictionary order. Empty
+    /// when it was left alone.
+    pub fn last_scores(&self) -> Vec<(String, rank::Score)> {
+        self.last_scores.borrow().clone()
+    }
+
     pub fn preedit(&self) -> Preedit {
         unsafe {
             let ctx = self.ctx.as_ptr();
@@ -641,10 +650,20 @@ impl State {
             // The midasi is the reading, with the okuri's consonant at the
             // end for okuri-ari entries (かわk).
             let midasi = cstr_lossy(skk_candidate_get_midasi(items[0]));
-            let reading = format!(
-                "{}{okuri}",
-                midasi.trim_end_matches(|c: char| c.is_ascii_alphabetic())
-            );
+            let stem = midasi.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+            let okuri = if okuri_entry && okuri.is_empty() {
+                // While the list is being filled the preedit already reads
+                // ▼きま, without the * marker: the okuri is what follows
+                // the stem.
+                let text = self.preedit().text;
+                let text = text.trim_start_matches(['▼', '▽']);
+                text.strip_prefix(stem)
+                    .map(|o| o.chars().filter(|c| is_kana(*c)).collect())
+                    .unwrap_or_default()
+            } else {
+                okuri
+            };
+            let reading = format!("{stem}{okuri}");
             let ctx = rank::Context {
                 left: &left,
                 okuri: &okuri,
@@ -652,13 +671,20 @@ impl State {
                 reading: &reading,
             };
             let opts = self.engine.config().rank;
-            let order = rank::rank(
+            let scores = rank::scores(
                 &self.engine.lm.borrow(),
                 self.engine.words.as_ref(),
                 &texts,
                 &ctx,
                 &opts,
             );
+            let mut order: Vec<usize> = (0..texts.len()).collect();
+            if let Some(scores) = &scores {
+                order.sort_by(|&a, &b| scores[b].total().total_cmp(&scores[a].total()));
+            }
+            *self.last_scores.borrow_mut() = scores
+                .map(|s| texts.iter().cloned().zip(s).collect())
+                .unwrap_or_default();
             if order.iter().enumerate().any(|(i, &j)| i != j) {
                 let fields: Vec<[CString; 3]> = order
                     .iter()
