@@ -235,6 +235,12 @@ impl NgramCounts {
             .retain(|g, c| *c >= min_count || g.chars().nth(1).is_none());
     }
 
+    /// Set the count of `key` directly (for tables that are not n-grams,
+    /// such as word costs). Does not change `total`.
+    pub fn set(&mut self, key: &str, value: u32) {
+        self.map_mut().insert(key.into(), value);
+    }
+
     /// Keep at most `max` grams: all unigrams, then the most frequent.
     pub fn limit(&mut self, max: usize) {
         let grams = self.map_mut();
@@ -463,6 +469,49 @@ impl LanguageModel {
         total
     }
 
+    /// How much `left` raises the score of `text`: the evidence that the
+    /// two belong together, in nats.
+    ///
+    /// For each character of `text`, its score with a history reaching
+    /// into `left` is compared with its score using only the characters of
+    /// `text` before it. Backing off from histories that reach into `left`
+    /// costs nothing, so when no n-gram crosses the boundary the result is
+    /// exactly 0, whatever the lengths of `left` and `text`. Only text
+    /// after the last line break of `left` is used.
+    pub fn association(&self, left: &str, text: &str) -> f64 {
+        let left = left.rsplit(['\n', '\r']).next().unwrap_or("");
+        let n = self.order();
+        let left: Vec<char> = left.chars().filter(|c| !is_separator(*c)).collect();
+        let left = &left[left.len().saturating_sub(n - 1)..];
+        let text: Vec<char> = text.chars().collect();
+        let mut gain = 0.0;
+        for (i, &c) in text.iter().enumerate() {
+            if is_separator(c) {
+                break;
+            }
+            let own = &text[i.saturating_sub(n - 1)..i];
+            let from_left = (n - 1).saturating_sub(own.len()).min(left.len());
+            if from_left == 0 {
+                break;
+            }
+            let mut hist: Vec<char> = left[left.len() - from_left..].to_vec();
+            hist.extend_from_slice(own);
+            // Only histories that include a character of `left` count.
+            for skip in 0..from_left {
+                let h: String = hist[skip..].iter().collect();
+                let mut gram = h.clone();
+                gram.push(c);
+                let gc = self.count(&gram);
+                if gc > 0.0 {
+                    let hc = self.count(&h).max(gc);
+                    gain += (gc / hc).ln() - self.char_score(own, c);
+                    break;
+                }
+            }
+        }
+        gain
+    }
+
     pub fn learn(&mut self, context: &str, text: &str) {
         self.user.add_text(context, text);
     }
@@ -508,6 +557,28 @@ mod tests {
         let lm = LanguageModel::new(base, NgramCounts::new(3), 4.0);
         assert!(lm.score("喉が", "渇く") > lm.score("喉が", "乾く"));
         assert!(lm.score("濯物が", "乾く") > lm.score("濯物が", "渇く"));
+    }
+
+    #[test]
+    fn association_is_zero_without_evidence() {
+        let mut lm = LanguageModel::empty();
+        lm.learn("", "今日は晴れ。");
+        // No gram crosses from the context into either word, so neither
+        // gets anything, however long it is.
+        assert_eq!(lm.association("。", "頭"), 0.0);
+        assert_eq!(lm.association("。", "神戸"), 0.0);
+        assert_eq!(lm.association("", "神戸"), 0.0);
+    }
+
+    #[test]
+    fn association_rewards_seen_continuations() {
+        let mut base = NgramCounts::new(3);
+        base.add_text("", "喉が渇く。喉が渇いた。洗濯物が乾く。");
+        let lm = LanguageModel::new(base, NgramCounts::new(3), 4.0);
+        assert!(lm.association("喉が", "渇く") > lm.association("喉が", "乾く"));
+        assert!(lm.association("物が", "乾く") > lm.association("物が", "渇く"));
+        // Text before a line break is not context.
+        assert_eq!(lm.association("喉が\n", "渇く"), 0.0);
     }
 
     #[test]

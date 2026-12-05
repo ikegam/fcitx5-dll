@@ -23,3 +23,7 @@ ureq = "2"
 [[bin]]
 name = "dll-corpus"
 path = "src/bin/dll-corpus.rs"
+
+[[bin]]
+name = "dll-words"
+path = "src/bin/dll-words.rs"

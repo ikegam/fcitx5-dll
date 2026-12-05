@@ -10,3 +10,4 @@ pub mod engine;
 pub mod ffi;
 pub mod ngram;
 pub mod rank;
+pub mod words;

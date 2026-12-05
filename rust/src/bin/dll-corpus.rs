@@ -1,23 +1,23 @@
 //! Collect plain Japanese text for `dll-train`: one article per line,
 //! whitespace collapsed.
 //!
-//! From Wikipedia categories, through the MediaWiki API (recommended: the
-//! featured and good articles are carefully written and reviewed):
+//! Text comes from a Wikipedia CirrusSearch content dump on standard input.
+//! To keep only chosen articles, first list the titles of a category
+//! through the MediaWiki API (a few requests), then filter the dump:
 //!
 //! ```text
-//! dll-corpus --category 秀逸な記事 --category 良質な記事 > corpus.txt
-//! ```
-//!
-//! From a CirrusSearch content dump on standard input:
-//!
-//! ```text
+//! dll-corpus --list-titles --category 秀逸な記事 --category 良質な記事 > titles.txt
 //! curl -sL https://dumps.wikimedia.org/other/cirrussearch/DATE/jawiki-DATE-cirrussearch-content.json.gz \
-//!   | gzip -dc | dll-corpus --limit 400M > corpus.txt
+//!   | gzip -dc | dll-corpus --titles titles.txt > corpus.txt
 //! ```
 //!
-//! `--limit` stops after that many bytes of output in either mode.
+//! Without `--titles`, every article is kept. `--limit` stops after that
+//! many bytes of output. Article bodies are never fetched through the API:
+//! Wikimedia rate-limits that, and the dump is the intended way to get text
+//! in bulk.
 
 use serde_json::Value;
+use std::collections::HashSet;
 use std::io::{self, BufRead, BufWriter, Write};
 use std::process::ExitCode;
 use std::time::Duration;
@@ -76,10 +76,20 @@ fn main() -> ExitCode {
     let mut limit = u64::MAX;
     let mut categories = Vec::new();
     let mut lang = "ja".to_string();
-    let mut args = std::env::args().skip(1);
+    let mut list = false;
+    let mut titles_file: Option<String> = None;
+    let mut args = std::env::args().skip(1).peekable();
     while let Some(a) = args.next() {
+        if a == "--list-titles" {
+            list = true;
+            continue;
+        }
         let value = args.next();
         let ok = match (a.as_str(), value) {
+            ("--titles", Some(v)) => {
+                titles_file = Some(v);
+                true
+            }
             ("--limit", Some(v)) => parse_size(&v).map(|n| limit = n).is_some(),
             ("--category", Some(v)) => {
                 categories.push(v.trim_start_matches("Category:").to_string());
@@ -100,18 +110,45 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     }
+    if list {
+        if categories.is_empty() {
+            eprintln!("dll-corpus: --list-titles needs --category\n{USAGE}");
+            return ExitCode::FAILURE;
+        }
+        return match list_titles(&lang, &categories) {
+            Ok(n) => {
+                eprintln!("dll-corpus: {n} titles");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("dll-corpus: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    let titles = match titles_file
+        .as_deref()
+        .map(std::fs::read_to_string)
+        .transpose()
+    {
+        Ok(t) => t.map(|t| {
+            t.lines()
+                .map(|l| l.trim().to_string())
+                .filter(|l| !l.is_empty())
+                .collect::<HashSet<_>>()
+        }),
+        Err(e) => {
+            eprintln!("dll-corpus: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
     let mut out = Output {
         w: BufWriter::new(io::stdout().lock()),
         written: 0,
         articles: 0,
         limit,
     };
-    let result = if categories.is_empty() {
-        from_dump(&mut out)
-    } else {
-        from_categories(&mut out, &lang, &categories)
-    }
-    .and_then(|()| out.w.flush());
+    let result = from_dump(&mut out, titles.as_ref()).and_then(|()| out.w.flush());
     match result {
         Ok(()) => {
             eprintln!(
@@ -129,7 +166,8 @@ fn main() -> ExitCode {
     }
 }
 
-fn from_dump<W: Write>(out: &mut Output<W>) -> io::Result<()> {
+fn from_dump<W: Write>(out: &mut Output<W>, titles: Option<&HashSet<String>>) -> io::Result<()> {
+    let mut wanted = titles.map_or(usize::MAX, HashSet::len);
     for line in io::stdin().lock().split(b'\n') {
         let line = match line {
             Ok(l) => l,
@@ -147,10 +185,21 @@ fn from_dump<W: Write>(out: &mut Output<W>) -> io::Result<()> {
         if doc.get("namespace").and_then(Value::as_i64).unwrap_or(0) != 0 {
             continue;
         }
+        if let Some(titles) = titles {
+            let title = doc.get("title").and_then(Value::as_str).unwrap_or("");
+            if !titles.contains(title) {
+                continue;
+            }
+            wanted -= 1;
+        }
         if let Some(text) = doc.get("text").and_then(Value::as_str) {
             if !out.article(text)? {
                 break;
             }
+        }
+        if wanted == 0 {
+            // Every requested article found: no need to read further.
+            break;
         }
     }
     Ok(())
@@ -193,11 +242,8 @@ impl Api {
     }
 }
 
-fn from_categories<W: Write>(
-    out: &mut Output<W>,
-    lang: &str,
-    categories: &[String],
-) -> io::Result<()> {
+/// Prints the article titles in the categories, one per line.
+fn list_titles(lang: &str, categories: &[String]) -> io::Result<usize> {
     let api = Api {
         agent: ureq::AgentBuilder::new()
             .user_agent(USER_AGENT)
@@ -205,8 +251,8 @@ fn from_categories<W: Write>(
             .build(),
         url: format!("https://{lang}.wikipedia.org/w/api.php"),
     };
-    // Collect titles first, so an article in both categories is fetched once.
-    let mut titles: Vec<String> = Vec::new();
+    let mut seen = HashSet::new();
+    let mut out = io::stdout().lock();
     for cat in categories {
         let title = format!("Category:{cat}");
         let mut cont: Option<String> = None;
@@ -228,8 +274,8 @@ fn from_categories<W: Write>(
                 .flatten()
             {
                 if let Some(t) = m["title"].as_str() {
-                    if !titles.iter().any(|x| x == t) {
-                        titles.push(t.to_string());
+                    if seen.insert(t.to_string()) {
+                        writeln!(out, "{t}")?;
                     }
                 }
             }
@@ -237,31 +283,9 @@ fn from_categories<W: Write>(
                 Some(c) => cont = Some(c.to_string()),
                 None => break,
             }
-        }
-        eprintln!("dll-corpus: {title}: {} articles so far", titles.len());
-    }
-    // Requests go one at a time, as Wikimedia asks of API clients.
-    for (i, title) in titles.iter().enumerate() {
-        let v = api.get(&[
-            ("action", "query"),
-            ("prop", "extracts"),
-            ("explaintext", "1"),
-            ("exsectionformat", "plain"),
-            ("redirects", "1"),
-            ("titles", title),
-        ])?;
-        let text = v["query"]["pages"][0]["extract"].as_str().unwrap_or("");
-        if !out.article(text)? {
-            break;
-        }
-        if (i + 1) % 100 == 0 {
-            eprintln!(
-                "dll-corpus: {}/{} articles, {} bytes",
-                i + 1,
-                titles.len(),
-                out.written
-            );
+            // Be gentle: one request a second is plenty for a title list.
+            std::thread::sleep(Duration::from_secs(1));
         }
     }
-    Ok(())
+    Ok(seen.len())
 }

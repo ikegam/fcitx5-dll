@@ -70,11 +70,19 @@ pub unsafe extern "C" fn dll_engine_new(
     config: *const DllCoreConfig,
 ) -> *mut DllEngine {
     let dir = PathBuf::from(str_arg(fcitx_config_dir).unwrap_or_default());
-    let base_models = (0..n_base_models)
+    let base_models: Vec<PathBuf> = (0..n_base_models)
         .filter_map(|i| str_arg(*base_models.add(i)))
         .map(PathBuf::from)
         .collect();
+    // A word table sits next to a base model, or in the user's directory.
+    let mut word_models = vec![dir.join("dll/words.bin")];
+    word_models.extend(
+        base_models
+            .iter()
+            .filter_map(|p: &PathBuf| p.parent().map(|d| d.join("words.bin"))),
+    );
     let paths = Paths {
+        word_models,
         user_model: dir.join("dll/user.ngram"),
         fcitx_config_dir: dir,
         dictionary_list: str_arg(dictionary_list).map(PathBuf::from),

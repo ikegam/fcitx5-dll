@@ -47,6 +47,7 @@ fn fixture(name: &str, corpus: &str) -> Fixture {
         dictionary_list: Some(dir.join("dictionary_list")),
         base_models: vec![dir.join("dll/base.ngram")],
         user_model: dir.join("dll/user.ngram"),
+        word_models: vec![],
     };
     let engine = Engine::new(paths, Config::default());
     Fixture { dir, engine }
@@ -117,14 +118,33 @@ fn candidate_window_shows_reordered_list() {
     assert_eq!(texts.len(), 3);
 }
 
+/// Converts `keys` after `before`, pressing SPC until `want` is shown.
+fn pick(state: &State, before: &str, keys: &str, want: &str) -> String {
+    state.set_surrounding(Some((before.to_string(), String::new())));
+    state.process_keys(keys);
+    for _ in 0..8 {
+        if state.preedit().text.contains(want) {
+            break;
+        }
+        state.process_keys("SPC");
+    }
+    state.process_keys("RET");
+    state.take_output().unwrap_or_default()
+}
+
 #[test]
 fn learning_changes_ranking_and_persists() {
-    let f = fixture("learn", "");
+    // With a base model in the background, one learned phrase stands out.
+    let f = fixture("learn", CORPUS);
     let state = State::new(f.engine.clone());
-    // Dictionary order is 川 皮 革 河: pick the third.
-    assert_eq!(convert(&state, "その", "K a w a SPC SPC SPC"), "革");
-    // Next time the same context brings 革 first.
-    assert_eq!(convert(&state, "その", "K a w a SPC"), "革");
+    // 合成革 (synthetic leather): nothing in the corpus links 合成 to any
+    // かわ, so the dictionary order holds until the user picks 革 once.
+    // (Committing learns too, so look without learning first.)
+    state.set_learning(false);
+    assert_eq!(convert(&state, "合成", "K a w a SPC"), "川");
+    state.set_learning(true);
+    assert_eq!(pick(&state, "合成", "K a w a SPC", "革"), "革");
+    assert_eq!(convert(&state, "合成", "K a w a SPC"), "革");
     f.engine.save();
     assert!(f.dir.join("dll/user.ngram").exists());
 }

@@ -13,6 +13,7 @@ use crate::dictlist::{self, DictSpec, PathEnv};
 use crate::ffi::*;
 use crate::ngram::{LanguageModel, NgramCounts, DEFAULT_ORDER};
 use crate::rank::{self, RankOptions};
+use crate::words::WordCosts;
 use std::cell::{Cell, RefCell};
 use std::ffi::{c_char, c_int, c_uint, CStr, CString};
 use std::path::PathBuf;
@@ -122,6 +123,8 @@ pub struct Paths {
     pub base_models: Vec<PathBuf>,
     /// Where the learned model is kept.
     pub user_model: PathBuf,
+    /// Word-cost tables built by dll-words, first existing one wins.
+    pub word_models: Vec<PathBuf>,
 }
 
 pub struct Engine {
@@ -130,6 +133,7 @@ pub struct Engine {
     dicts: RefCell<Vec<GObj<SkkDict>>>,
     rule: RefCell<Option<GObj<SkkRule>>>,
     lm: RefCell<LanguageModel>,
+    words: Option<WordCosts>,
     user_dirty: Cell<bool>,
     /// A context that holds the dictionaries, used to save them.
     saver: RefCell<Option<GObj<SkkContext>>>,
@@ -162,12 +166,18 @@ impl Engine {
             NgramCounts::new(base.order())
         };
         let lm = LanguageModel::new(base, user, config.user_weight);
+        let words = paths.word_models.iter().find(|p| p.exists()).and_then(|p| {
+            WordCosts::load(p)
+                .map_err(|e| log(&format!("failed to load {}: {e}", p.display())))
+                .ok()
+        });
         let engine = Rc::new(Self {
             paths,
             config: RefCell::new(config),
             dicts: RefCell::new(Vec::new()),
             rule: RefCell::new(None),
             lm: RefCell::new(lm),
+            words,
             user_dirty: Cell::new(false),
             saver: RefCell::new(None),
         });
@@ -628,13 +638,27 @@ impl State {
             };
             let left = self.left_context();
             let right = self.right_context();
+            // The midasi is the reading, with the okuri's consonant at the
+            // end for okuri-ari entries (かわk).
+            let midasi = cstr_lossy(skk_candidate_get_midasi(items[0]));
+            let reading = format!(
+                "{}{okuri}",
+                midasi.trim_end_matches(|c: char| c.is_ascii_alphabetic())
+            );
             let ctx = rank::Context {
                 left: &left,
                 okuri: &okuri,
                 right: &right,
+                reading: &reading,
             };
             let opts = self.engine.config().rank;
-            let order = rank::rank(&self.engine.lm.borrow(), &texts, &ctx, &opts);
+            let order = rank::rank(
+                &self.engine.lm.borrow(),
+                self.engine.words.as_ref(),
+                &texts,
+                &ctx,
+                &opts,
+            );
             if order.iter().enumerate().any(|(i, &j)| i != j) {
                 let fields: Vec<[CString; 3]> = order
                     .iter()

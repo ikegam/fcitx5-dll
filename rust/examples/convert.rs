@@ -9,7 +9,9 @@
 //! order, and the dictionary's own order for comparison; with expected
 //! answers, also how many each got first. No learning happens.
 //!
-//! `DLL_DISCOUNT` and `DLL_PRIOR` override the ranking parameters.
+//! `DLL_DISCOUNT` and `DLL_PRIOR` override the ranking parameters;
+//! `DLL_USER` loads a learned model (read only), `DLL_WORDS` a word table. A model path of `-` means
+//! no base model. `\n` in the context stands for a line break.
 
 use dll::engine::{Config, Engine, Paths, State};
 use std::io::BufRead;
@@ -29,11 +31,17 @@ fn main() {
         format!("type=file,file={dict},mode=readonly\n"),
     )
     .unwrap();
-    let paths = |base: Vec<PathBuf>| Paths {
+    let words: Vec<PathBuf> = std::env::var_os("DLL_WORDS")
+        .map(PathBuf::from)
+        .into_iter()
+        .collect();
+    let paths = |base: Vec<PathBuf>, words: Vec<PathBuf>| Paths {
+        word_models: words,
         fcitx_config_dir: dir.clone(),
         dictionary_list: Some(dir.join("dictionary_list")),
         base_models: base,
-        user_model: dir.join("none.ngram"),
+        user_model: std::env::var_os("DLL_USER")
+            .map_or_else(|| dir.join("none.ngram"), PathBuf::from),
     };
     let mut config = Config {
         learn: false,
@@ -46,8 +54,8 @@ fn main() {
     if let Some(v) = env("DLL_PRIOR") {
         config.rank.prior_weight = v;
     }
-    let dll = Engine::new(paths(vec![model]), config.clone());
-    let plain = Engine::new(paths(vec![]), config);
+    let dll = Engine::new(paths(vec![model], words), config.clone());
+    let plain = Engine::new(paths(vec![], vec![]), config);
     let (mut cases, mut dll_ok, mut dict_ok) = (0, 0, 0);
     for line in std::io::stdin().lock().lines() {
         let line = line.unwrap();
@@ -58,7 +66,7 @@ fn main() {
         let expected = cols.next();
         let show = |engine: &std::rc::Rc<Engine>| -> Vec<String> {
             let state = State::new(engine.clone());
-            state.set_surrounding(Some((left.to_string(), String::new())));
+            state.set_surrounding(Some((left.replace("\\n", "\n"), String::new())));
             state.process_keys(keys);
             state
                 .candidates()

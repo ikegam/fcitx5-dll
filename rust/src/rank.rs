@@ -1,6 +1,7 @@
 //! Reorder SKK candidates by how well each one fits the surrounding text.
 
 use crate::ngram::LanguageModel;
+use crate::words::{WordCosts, DEFAULT_SCALE};
 
 #[derive(Debug, Clone, Copy)]
 pub struct RankOptions {
@@ -21,6 +22,11 @@ pub struct RankOptions {
     /// words win too easily; at 0 a word's general frequency drowns the
     /// context.
     pub frequency_discount: f64,
+    /// Mozc cost units per nat (see [`crate::words`]).
+    pub word_scale: f64,
+    /// Cost assumed for a candidate missing from the word table: a word
+    /// Mozc does not know is probably rare.
+    pub missing_word_cost: f64,
 }
 
 impl Default for RankOptions {
@@ -31,6 +37,8 @@ impl Default for RankOptions {
             max_right: 2,
             without_context: false,
             frequency_discount: 0.75,
+            word_scale: DEFAULT_SCALE,
+            missing_word_cost: 8000.0,
         }
     }
 }
@@ -44,6 +52,9 @@ pub struct Context<'a> {
     pub okuri: &'a str,
     /// Text after the cursor.
     pub right: &'a str,
+    /// Reading of the word being converted, okurigana included
+    /// (`かわく`), for looking candidates up in the word table.
+    pub reading: &'a str,
 }
 
 fn tail(s: &str, n: usize) -> &str {
@@ -65,14 +76,20 @@ fn head(s: &str, n: usize) -> &str {
 /// Returns the new order as indices into `candidates`: `result[0]` is the
 /// index of the candidate to show first. Ties keep dictionary order.
 ///
-/// Each candidate is scored by how much the context raises its likelihood
-/// (`log P(cand | context) - log P(cand)`), not by its likelihood alone.
-/// How common a word is in general is the dictionary's business: its order
-/// already reflects that, and the user dictionary's recency on top. The
-/// model only gets a say when the text around the cursor actually points
-/// to one candidate.
+/// A candidate's score has three parts:
+///
+/// - evidence from the context: how much the text before the cursor raises
+///   the candidate, and the candidate raises the text after it
+///   ([`LanguageModel::association`]). Exactly 0 when no n-gram crosses the
+///   boundary, so a context that says nothing changes nothing;
+/// - the candidate's own frequency, weighted by `1 - frequency_discount`:
+///   from the Mozc word table when there is one, else from the base
+///   character model, and not at all with neither (learned counts alone
+///   are too sparse to say how common a word is);
+/// - the dictionary order (which carries the user dictionary's recency).
 pub fn rank(
     lm: &LanguageModel,
+    words: Option<&WordCosts>,
     candidates: &[String],
     ctx: &Context<'_>,
     opts: &RankOptions,
@@ -83,23 +100,25 @@ pub fn rank(
         return order;
     }
     let right = head(ctx.right, opts.max_right);
-    // Without a base model the only counts are the few learned from the
-    // user's own text: too sparse to say how common a word is.
-    let discount = if lm.base.is_empty() {
-        1.0
-    } else {
-        opts.frequency_discount
-    };
+    let weight = 1.0 - opts.frequency_discount;
+    let words = words.filter(|w| !w.is_empty());
     let scores: Vec<f64> = candidates
         .iter()
         .enumerate()
         .map(|(i, cand)| {
             let word = format!("{cand}{}", ctx.okuri);
-            let in_context = lm.score(left, &format!("{word}{right}"));
-            // `right` is the same for every candidate, so leaving it out
-            // here only shifts all scores by the same amount.
-            let alone = lm.score("", &word);
-            in_context - discount * alone - opts.prior_weight * ((1 + i) as f64).ln()
+            let evidence = lm.association(left, &word) + lm.association(&word, right);
+            let frequency = match words {
+                Some(w) => {
+                    let cost = w
+                        .cost(ctx.reading, &word)
+                        .map_or(opts.missing_word_cost, f64::from);
+                    -cost / opts.word_scale
+                }
+                None if !lm.base.is_empty() => lm.score("", &word),
+                None => 0.0,
+            };
+            evidence + weight * frequency - opts.prior_weight * ((1 + i) as f64).ln()
         })
         .collect();
     order.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]));
@@ -123,20 +142,28 @@ mod tests {
 
     #[test]
     fn picks_candidate_that_fits_left_context() {
-        let m = lm("喉が渇く。喉が渇いた。洗濯物が乾く。");
+        let m = lm("喉が渇く。喉が渇いた。喉が渇く。洗濯物が乾く。洗濯物が乾いた。");
         let cands = c(&["乾", "渇"]);
         let ctx = Context {
             left: "喉が",
             okuri: "く",
             right: "",
+            ..Default::default()
         };
-        assert_eq!(rank(&m, &cands, &ctx, &RankOptions::default()), vec![1, 0]);
+        assert_eq!(
+            rank(&m, None, &cands, &ctx, &RankOptions::default()),
+            vec![1, 0]
+        );
         let ctx = Context {
             left: "洗濯物が",
             okuri: "く",
             right: "",
+            ..Default::default()
         };
-        assert_eq!(rank(&m, &cands, &ctx, &RankOptions::default()), vec![0, 1]);
+        assert_eq!(
+            rank(&m, None, &cands, &ctx, &RankOptions::default()),
+            vec![0, 1]
+        );
     }
 
     #[test]
@@ -144,7 +171,10 @@ mod tests {
         let m = lm("革の財布。革の靴。");
         let cands = c(&["川", "革"]);
         let ctx = Context::default();
-        assert_eq!(rank(&m, &cands, &ctx, &RankOptions::default()), vec![0, 1]);
+        assert_eq!(
+            rank(&m, None, &cands, &ctx, &RankOptions::default()),
+            vec![0, 1]
+        );
         let opts = RankOptions {
             without_context: true,
             ..Default::default()
@@ -152,6 +182,7 @@ mod tests {
         assert_eq!(
             rank(
                 &m,
+                None,
                 &cands,
                 &Context {
                     right: "の財布",
@@ -171,8 +202,9 @@ mod tests {
             left: "りんごの",
             okuri: "",
             right: "をむく",
+            ..Default::default()
         };
-        assert_eq!(rank(&m, &cands, &ctx, &RankOptions::default())[0], 1);
+        assert_eq!(rank(&m, None, &cands, &ctx, &RankOptions::default())[0], 1);
     }
 
     #[test]
@@ -188,9 +220,10 @@ mod tests {
                 left,
                 okuri: "",
                 right: "",
+                ..Default::default()
             };
             assert_eq!(
-                rank(&lm, &cands, &ctx, &RankOptions::default()),
+                rank(&lm, None, &cands, &ctx, &RankOptions::default()),
                 (0..cands.len()).collect::<Vec<_>>(),
                 "left={left}"
             );
@@ -208,14 +241,69 @@ mod tests {
             left: "現状",
             okuri: "",
             right: "",
+            ..Default::default()
         };
-        assert_eq!(rank(&lm, &cands, &ctx, &RankOptions::default()), vec![1, 0]);
+        assert_eq!(
+            rank(&lm, None, &cands, &ctx, &RankOptions::default()),
+            vec![1, 0]
+        );
         let ctx = Context {
             left: "変な",
             okuri: "",
             right: "を張る",
+            ..Default::default()
         };
-        assert_eq!(rank(&lm, &cands, &ctx, &RankOptions::default()), vec![0, 1]);
+        assert_eq!(
+            rank(&lm, None, &cands, &ctx, &RankOptions::default()),
+            vec![0, 1]
+        );
+    }
+
+    #[test]
+    fn no_evidence_keeps_order_whatever_the_length() {
+        // Regression: at the start of a sentence こうべ gave 頭 before 神戸
+        // because one-character candidates were penalized less when
+        // nothing matched.
+        let mut lm = LanguageModel::empty();
+        lm.learn("", "今日は晴れ。明日は雨。");
+        let cands = c(&["神戸", "頭", "首"]);
+        for left in ["。", "今日は", "雨。\n"] {
+            let ctx = Context {
+                left,
+                ..Default::default()
+            };
+            assert_eq!(
+                rank(&lm, None, &cands, &ctx, &RankOptions::default()),
+                vec![0, 1, 2],
+                "{left}"
+            );
+        }
+    }
+
+    #[test]
+    fn word_costs_decide_frequency() {
+        let mut base = NgramCounts::new(3);
+        base.add_text("", "これは文章です。");
+        let lm = LanguageModel::new(base, NgramCounts::new(3), 4.0);
+        let words = WordCosts::from_mozc_lines(["いし\t1\t1\t2500\t医師", "いし\t1\t1\t3432\t石"]);
+        let cands = c(&["石", "医師"]);
+        let ctx = Context {
+            left: "それは",
+            reading: "いし",
+            ..Default::default()
+        };
+        // Weight 0.25 * (3432 - 2500) / 500 = 0.47 nats < ln 2: the
+        // dictionary order still wins on frequency alone...
+        assert_eq!(
+            rank(&lm, Some(&words), &cands, &ctx, &RankOptions::default()),
+            vec![0, 1]
+        );
+        // ...and frequency wins when it is weighted fully.
+        let opts = RankOptions {
+            frequency_discount: 0.0,
+            ..Default::default()
+        };
+        assert_eq!(rank(&lm, Some(&words), &cands, &ctx, &opts), vec![1, 0]);
     }
 
     #[test]
@@ -226,9 +314,10 @@ mod tests {
             left: "これは",
             okuri: "",
             right: "",
+            ..Default::default()
         };
         assert_eq!(
-            rank(&m, &cands, &ctx, &RankOptions::default()),
+            rank(&m, None, &cands, &ctx, &RankOptions::default()),
             vec![0, 1, 2]
         );
     }
