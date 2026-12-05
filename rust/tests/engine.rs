@@ -41,7 +41,8 @@ fn fixture_with_words(name: &str, corpus: &str, mozc: &[&str]) -> Fixture {
     std::fs::write(
         dir.join("dictionary_list"),
         format!(
-            "type=file,file={}/dict,mode=readonly,encoding=UTF-8\n",
+            "type=file,file={0}/user.dict,mode=readwrite,encoding=UTF-8\n\
+             type=file,file={0}/dict,mode=readonly,encoding=UTF-8\n",
             dir.display()
         ),
     )
@@ -79,6 +80,9 @@ fn convert(state: &State, before: &str, keys: &str) -> String {
 fn okurigana_conversion_follows_context() {
     let f = fixture("okuri", CORPUS);
     let state = State::new(f.engine.clone());
+    // Context alone: the last pick must not come back through the cache or
+    // the user dictionary (the tiny corpus cannot outweigh them).
+    state.set_learning(false);
     assert_eq!(convert(&state, "喉が", "K a w a K u"), "渇く");
     assert_eq!(convert(&state, "洗濯物が", "K a w a K u"), "乾く");
 }
@@ -288,5 +292,42 @@ fn commit_gone_from_surrounding_text_is_not_learned() {
     let f = fixture("gone", CORPUS);
     let state = State::new(f.engine.clone());
     assert_eq!(pick(&state, "合成", "K a w a SPC", "革"), "革");
+    state.set_surrounding(Some(("合成".into(), String::new())));
+    state.process_keys("K a w a SPC");
+    state.reset();
+    assert_eq!(f.engine.model_stats().1, 0);
+    // libskk had already ordered that list; the next one no longer has 革
+    // first from the user dictionary.
     assert_eq!(convert(&state, "合成", "K a w a SPC"), "川");
+}
+
+#[test]
+fn the_users_own_pick_is_not_outvoted_by_general_frequency() {
+    // 期間 is everywhere in the corpus, 器官 nowhere; but the user picked
+    // 器官 for きかん before, so a context that says nothing keeps it.
+    let corpus = "期間。期間中。この期間。期間限定。期間の延長。";
+    let f = fixture("chosen", corpus);
+    let state = State::new(f.engine.clone());
+    state.set_learning(false);
+    assert_eq!(convert(&state, "その", "K i k a n SPC"), "期間");
+    std::fs::write(
+        f.dir.join("user.dict"),
+        ";; okuri-ari entries.\n;; okuri-nasi entries.\nきかん /器官/\n",
+    )
+    .unwrap();
+    f.engine.reload_dictionaries();
+    let state = State::new(f.engine.clone());
+    state.set_learning(false);
+    assert_eq!(convert(&state, "その", "K i k a n SPC"), "器官");
+}
+
+#[test]
+fn erased_pick_leaves_the_user_dictionary() {
+    let f = fixture("unpick", CORPUS);
+    let state = State::new(f.engine.clone());
+    assert_eq!(pick(&state, "合成", "K a w a SPC", "革"), "革");
+    state.process_key(0xff08, 0);
+    let other = State::new(f.engine.clone());
+    other.set_learning(false);
+    assert_eq!(convert(&other, "合成", "K a w a SPC"), "川");
 }

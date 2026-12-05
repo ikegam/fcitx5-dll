@@ -158,6 +158,16 @@ extern "C" {
         index_in_page: c_uint,
     ) -> gboolean;
 
+    // Dictionary
+    pub fn skk_dict_lookup(
+        dict: *mut SkkDict,
+        midasi: *const c_char,
+        okuri: gboolean,
+        n: *mut c_int,
+    ) -> *mut *mut SkkCandidate;
+    pub fn skk_dict_get_read_only(dict: *mut SkkDict) -> gboolean;
+    pub fn skk_dict_purge_candidate(dict: *mut SkkDict, c: *mut SkkCandidate) -> gboolean;
+
     // Candidate
     pub fn skk_candidate_get_midasi(c: *mut SkkCandidate) -> *const c_char;
     pub fn skk_candidate_get_okuri(c: *mut SkkCandidate) -> gboolean;

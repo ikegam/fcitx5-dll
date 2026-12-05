@@ -75,10 +75,11 @@ fn main() {
             if std::env::var_os("DLL_EXPLAIN").is_some() && std::rc::Rc::ptr_eq(engine, &dll) {
                 for (t, sc) in state.last_scores() {
                     eprintln!(
-                        "    {t}: evidence {:.2} frequency {:.2} cache {:.2} prior {:.2} = {:.2}",
+                        "    {t}: evidence {:.2} frequency {:.2} cache {:.2} chosen {:.2} prior {:.2} = {:.2}",
                         sc.evidence,
                         sc.frequency,
                         sc.cache,
+                        sc.chosen,
                         sc.prior,
                         sc.total()
                     );

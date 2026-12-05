@@ -45,7 +45,6 @@ const BACKOFF: f64 = 0.4;
 /// Pseudo-count that pulls a context's estimate toward the context-free one.
 const SMOOTHING: f64 = 10.0;
 
-
 /// Read-only counts in the compact binary layout.
 #[derive(Debug, Clone)]
 struct Compact {

@@ -230,6 +230,62 @@ impl Engine {
         *self.dicts.borrow_mut() = dicts;
     }
 
+    /// What the user chose for this midasi before, most recent first: the
+    /// candidates of the writable (user) dictionaries.
+    fn user_choices(&self, midasi: &str, okuri: bool) -> Vec<String> {
+        let midasi = cstring(midasi);
+        let mut out: Vec<String> = Vec::new();
+        for dict in self.dicts.borrow().iter() {
+            unsafe {
+                if skk_dict_get_read_only(dict.as_ptr()) != 0 {
+                    continue;
+                }
+                let mut n: c_int = 0;
+                let arr =
+                    skk_dict_lookup(dict.as_ptr(), midasi.as_ptr(), okuri as gboolean, &mut n);
+                if arr.is_null() {
+                    continue;
+                }
+                for i in 0..n.max(0) as usize {
+                    let c = *arr.add(i);
+                    let text = cstr_lossy(skk_candidate_get_text(c));
+                    if !out.contains(&text) {
+                        out.push(text);
+                    }
+                    g_object_unref(c.cast());
+                }
+                g_free(arr.cast());
+            }
+        }
+        out
+    }
+
+    /// Take a candidate back out of the writable (user) dictionaries.
+    fn forget_choice(&self, midasi: &str, okuri: bool, text: &str) {
+        let midasi = cstring(midasi);
+        for dict in self.dicts.borrow().iter() {
+            unsafe {
+                if skk_dict_get_read_only(dict.as_ptr()) != 0 {
+                    continue;
+                }
+                let mut n: c_int = 0;
+                let arr =
+                    skk_dict_lookup(dict.as_ptr(), midasi.as_ptr(), okuri as gboolean, &mut n);
+                if arr.is_null() {
+                    continue;
+                }
+                for i in 0..n.max(0) as usize {
+                    let c = *arr.add(i);
+                    if cstr_lossy(skk_candidate_get_text(c)) == text {
+                        skk_dict_purge_candidate(dict.as_ptr(), c);
+                    }
+                    g_object_unref(c.cast());
+                }
+                g_free(arr.cast());
+            }
+        }
+    }
+
     fn reload_rule(&self) {
         let name = self.config.borrow().rule.clone();
         let rule = load_rule(&name).or_else(|| {
@@ -412,6 +468,11 @@ pub struct State {
     /// when the next one comes, unless it was erased in between (a wrong
     /// conversion that the user deletes must not be learned).
     pending: RefCell<Option<(String, String)>>,
+    /// The candidate list libskk showed last: (midasi, okuri-ari, texts).
+    last_list: RefCell<Option<(String, bool, Vec<String>)>>,
+    /// The candidate behind the last commit and the text committed. Erased
+    /// right away, it is taken back out of the user dictionary.
+    last_pick: RefCell<Option<(String, bool, String, String)>>,
     /// Scores of the last reordering, in dictionary order (for debugging).
     last_scores: RefCell<Vec<(String, rank::Score)>>,
 }
@@ -439,6 +500,8 @@ impl State {
             surrounding: RefCell::new(None),
             learning: Cell::new(true),
             pending: RefCell::new(None),
+            last_list: RefCell::new(None),
+            last_pick: RefCell::new(None),
             last_scores: RefCell::new(Vec::new()),
         });
         unsafe {
@@ -543,6 +606,7 @@ impl State {
             // The application deletes text: the last commit may be what
             // goes.
             self.pending.borrow_mut().take();
+            self.take_back_pick();
             if keysym == KEY_BACKSPACE && self.learning.get() {
                 self.engine.forget_last();
             }
@@ -567,12 +631,31 @@ impl State {
         let Some((left, text)) = self.pending.borrow_mut().take() else {
             return;
         };
+        // Applications that report surrounding text as always empty cannot
+        // tell; assume it stayed.
         let still_there = match self.surrounding.borrow().as_ref() {
-            Some((before, _)) => before.contains(&text),
-            None => true,
+            Some((before, _)) if !before.is_empty() => before.contains(&text),
+            _ => true,
         };
         if still_there {
             self.engine.learn(&left, &text);
+        } else if self
+            .last_pick
+            .borrow()
+            .as_ref()
+            .is_some_and(|p| p.3 == text)
+        {
+            self.take_back_pick();
+        }
+    }
+
+    /// The last commit was erased: take its candidate back out of the user
+    /// dictionary, where libskk put it, so the mistake does not come first
+    /// next time.
+    fn take_back_pick(&self) {
+        let pick = self.last_pick.borrow_mut().take();
+        if let Some((midasi, okuri, text, _)) = pick {
+            self.engine.forget_choice(&midasi, okuri, &text);
         }
     }
 
@@ -589,6 +672,21 @@ impl State {
             return None;
         }
         self.settle_pending();
+        // Which candidate this was: the longest one the output starts with
+        // (the output adds the okurigana).
+        let list = self.last_list.borrow_mut().take();
+        *self.last_pick.borrow_mut() = list.and_then(|(m, o, texts)| {
+            texts
+                .into_iter()
+                .filter(|t| out.starts_with(t.as_str()))
+                .max_by_key(|t| t.len())
+                .map(|t| (m, o, t, out.clone()))
+        });
+        if !self.learning.get() {
+            // Nothing typed in a password field is kept, not even in the
+            // user dictionary.
+            self.take_back_pick();
+        }
         if self.learning.get() && self.engine.config().learn {
             *self.pending.borrow_mut() = Some((self.left_context(), out.clone()));
         }
@@ -734,6 +832,9 @@ impl State {
             let left = self.left_context();
             let right = self.right_context();
             let recent = self.engine.recent();
+            let midasi_full = cstr_lossy(skk_candidate_get_midasi(items[0]));
+            let chosen = self.engine.user_choices(&midasi_full, okuri_entry);
+            *self.last_list.borrow_mut() = Some((midasi_full, okuri_entry, texts.clone()));
             // The midasi is the reading, with the okuri's consonant at the
             // end for okuri-ari entries (かわk).
             let midasi = cstr_lossy(skk_candidate_get_midasi(items[0]));
@@ -757,6 +858,7 @@ impl State {
                 right: &right,
                 reading: &reading,
                 recent: &recent,
+                chosen: &chosen,
             };
             let opts = self.engine.config().rank;
             let scores = rank::scores(

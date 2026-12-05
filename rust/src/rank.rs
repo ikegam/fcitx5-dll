@@ -67,6 +67,9 @@ pub struct Context<'a> {
     /// What the user typed lately, across applications (several hundred
     /// characters), for the cache model.
     pub recent: &'a str,
+    /// What the user chose for this reading before (the user dictionary's
+    /// candidates), most recent first.
+    pub chosen: &'a [String],
 }
 
 fn tail(s: &str, n: usize) -> &str {
@@ -91,12 +94,13 @@ pub struct Score {
     pub evidence: f64,
     pub frequency: f64,
     pub cache: f64,
+    pub chosen: f64,
     pub prior: f64,
 }
 
 impl Score {
     pub fn total(&self) -> f64 {
-        self.evidence + self.frequency + self.cache + self.prior
+        self.evidence + self.frequency + self.cache + self.chosen + self.prior
     }
 }
 
@@ -163,10 +167,27 @@ pub fn scores(
                 } else {
                     0.0
                 };
+                // The user picked this word for this reading before (SKK's
+                // user dictionary): it is their word, so it loses nothing
+                // on general frequency either, and the latest pick gains
+                // a little.
+                // (A word both recent and chosen counts once.)
+                let chosen = match ctx.chosen.iter().position(|c| c == &candidates[i]) {
+                    Some(j) if cached[i] == 0 => {
+                        let latest = if j == 0 {
+                            opts.cache_weight * 2f64.ln()
+                        } else {
+                            0.0
+                        };
+                        (top - frequencies[i]) + latest
+                    }
+                    _ => 0.0,
+                };
                 Score {
                     evidence,
                     frequency: frequencies[i],
                     cache,
+                    chosen,
                     prior: -opts.prior_weight * ((1 + i) as f64).ln(),
                 }
             })
@@ -177,7 +198,7 @@ pub fn scores(
 /// Returns the new order as indices into `candidates`: `result[0]` is the
 /// index of the candidate to show first. Ties keep dictionary order.
 ///
-/// A candidate's score has four parts:
+/// A candidate's score has five parts:
 ///
 /// - evidence from the context: how much the text before the cursor raises
 ///   the candidate, and the candidate raises the text after it
@@ -190,6 +211,8 @@ pub fn scores(
 /// - the cache: whether the user typed the candidate lately, in any
 ///   application (a word just used is likely to come again). Such a word
 ///   also loses nothing on general frequency;
+/// - what the user chose before: a candidate in SKK's user dictionary for
+///   this reading is treated like a recent word, the latest pick most;
 /// - the dictionary order (which carries the user dictionary's recency).
 pub fn rank(
     lm: &LanguageModel,
