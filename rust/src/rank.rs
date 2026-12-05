@@ -15,6 +15,12 @@ pub struct RankOptions {
     /// context, the dictionary order (recently used first) is the better
     /// guess.
     pub without_context: bool,
+    /// How much of a candidate's own frequency to discount, from 0 (rank by
+    /// `log P(cand | context)`) to 1 (rank by how much the context raises
+    /// the candidate, `log P(cand | context) - log P(cand)`). At 1 rare
+    /// words win too easily; at 0 a word's general frequency drowns the
+    /// context.
+    pub frequency_discount: f64,
 }
 
 impl Default for RankOptions {
@@ -24,6 +30,7 @@ impl Default for RankOptions {
             max_left: 16,
             max_right: 2,
             without_context: false,
+            frequency_discount: 0.75,
         }
     }
 }
@@ -76,6 +83,13 @@ pub fn rank(
         return order;
     }
     let right = head(ctx.right, opts.max_right);
+    // Without a base model the only counts are the few learned from the
+    // user's own text: too sparse to say how common a word is.
+    let discount = if lm.base.is_empty() {
+        1.0
+    } else {
+        opts.frequency_discount
+    };
     let scores: Vec<f64> = candidates
         .iter()
         .enumerate()
@@ -85,7 +99,7 @@ pub fn rank(
             // `right` is the same for every candidate, so leaving it out
             // here only shifts all scores by the same amount.
             let alone = lm.score("", &word);
-            in_context - alone - opts.prior_weight * ((1 + i) as f64).ln()
+            in_context - discount * alone - opts.prior_weight * ((1 + i) as f64).ln()
         })
         .collect();
     order.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]));
@@ -170,7 +184,11 @@ mod tests {
         lm.learn("", "時");
         let cands = c(&["維持", "意地", "医事", "遺児", "異字", "位次", "異時"]);
         for left in ["の", "現状を", "時"] {
-            let ctx = Context { left, okuri: "", right: "" };
+            let ctx = Context {
+                left,
+                okuri: "",
+                right: "",
+            };
             assert_eq!(
                 rank(&lm, &cands, &ctx, &RankOptions::default()),
                 (0..cands.len()).collect::<Vec<_>>(),
@@ -186,9 +204,17 @@ mod tests {
         lm.learn("現状", "維持");
         lm.learn("", "意地を張る");
         let cands = c(&["意地", "維持"]);
-        let ctx = Context { left: "現状", okuri: "", right: "" };
+        let ctx = Context {
+            left: "現状",
+            okuri: "",
+            right: "",
+        };
         assert_eq!(rank(&lm, &cands, &ctx, &RankOptions::default()), vec![1, 0]);
-        let ctx = Context { left: "変な", okuri: "", right: "を張る" };
+        let ctx = Context {
+            left: "変な",
+            okuri: "",
+            right: "を張る",
+        };
         assert_eq!(rank(&lm, &cands, &ctx, &RankOptions::default()), vec![0, 1]);
     }
 

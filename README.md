@@ -17,7 +17,7 @@ S と K を QWERTY でひとつ右へずらして DLL。
 
 | 場所 | 中身 |
 | --- | --- |
-| `rust/` | コア（libskk の FFI、n-gram モデル、並べ替え、C API）と `dll-train` |
+| `rust/` | コア（libskk の FFI、n-gram モデル、並べ替え、C API）、`dll-train`、`dll-corpus` |
 | `src/` | fcitx5 のアドオン。fcitx5 とコアをつなぐ薄い C++ の層（fcitx5-skk が土台） |
 | `test/` | fcitx5 のテストフロントエンドを使った結合テスト |
 | `docs/` | 公式ページ（GitHub Pages） |
@@ -42,10 +42,53 @@ cd build && ctest --output-on-failure
 
 ## ベースモデル
 
-日本語のテキストからベースモデルを作って置くと、使い始めから文脈が効きます。置かなくても、確定した文から少しずつ学習します。
+ベースモデルは、一般的な日本語の文章から数えた文字 n-gram です。置いておくと、使い始めから文脈が効きます。置かなくても動き、確定した文から少しずつ学習します。
+
+モデルは DLL に同梱していません。自分で作って `~/.local/share/fcitx5/dll/base.ngram` に置いてください（全ユーザー向けなら `/usr/share/fcitx5/dll/base.ngram`）。
+
+### 日本語版 Wikipedia から作る
+
+Wikipedia の CirrusSearch ダンプには、記事の本文がプレーンテキストで入っています。ダンプ全体は 10GB を超えますが、`dll-corpus` は必要な量を取り出したところで止まるので、全部はダウンロードしません。
 
 ```sh
-dll-train -o ~/.local/share/fcitx5/dll/base.ngram corpus.txt
+# 1. 最新のダンプの日付を確かめる（例: 20251229）
+curl -s https://dumps.wikimedia.org/other/cirrussearch/ | grep -o 'href="[0-9]*/"' | sort | tail -1
+
+# 2. 本文を 400MB 取り出す（回線によって数分から数十分）
+DATE=20251229
+curl -sL https://dumps.wikimedia.org/other/cirrussearch/$DATE/jawiki-$DATE-cirrussearch-content.json.gz \
+  | gzip -dc | dll-corpus --limit 400M > jawiki.txt
+
+# 3. モデルを作る
+dll-train -o ~/.local/share/fcitx5/dll/base.ngram jawiki.txt
+
+# 4. fcitx5 を再起動して読み込ませる
+fcitx5 -r -d
+```
+
+`dll-train` の主なオプション:
+
+| オプション | 既定値 | 意味 |
+| --- | --- | --- |
+| `--order N` | 3 | n-gram の長さ（文字数） |
+| `--min-count N` | 2 | これより少ない回数しか出てこない n-gram は捨てる |
+| `--max-grams N` | 3000000 | モデルに残す n-gram の上限。大きいほど賢く、重くなる |
+| `--max-live N` | 30000000 | 数えている途中で持つ n-gram の上限。超えたら稀なものを先に捨ててメモリを抑える |
+| `--text` | なし | バイナリではなくテキスト形式で書く（中身を見たいとき） |
+
+既定値で作ると、モデルは数十 MB になり、fcitx5 はそのまま読み込んで二分探索で引きます。学習中は数 GB のメモリを使います。
+
+### ライセンスの注意
+
+Wikipedia の本文は CC BY-SA 4.0 です。作ったモデルを自分で使うだけなら問題ありませんが、配布する場合は、出典の表示と同じライセンスでの提供が必要です。
+
+### 変換を試す
+
+fcitx5 を通さずに、モデルと辞書で変換を試せます。1行に「左の文脈」と「libskk のキー列」をタブ区切りで書きます。
+
+```sh
+cd rust
+printf '研究\tK i k a n SPC\n' | cargo run --release --example convert -- ~/.local/share/fcitx5/dll/base.ngram
 ```
 
 ## 設定

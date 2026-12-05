@@ -1,0 +1,93 @@
+//! Try conversions against a base model and SKK-JISYO.L, without fcitx5.
+//!
+//! ```text
+//! cargo run --release --example convert -- MODEL [DICT] < cases.tsv
+//! ```
+//!
+//! Each input line is `left context<TAB>libskk keys[<TAB>expected]`, for
+//! example `研究の\tK i k a n SPC\t機関`. Prints the candidates in DLL's
+//! order, and the dictionary's own order for comparison; with expected
+//! answers, also how many each got first. No learning happens.
+//!
+//! `DLL_DISCOUNT` and `DLL_PRIOR` override the ranking parameters.
+
+use dll::engine::{Config, Engine, Paths, State};
+use std::io::BufRead;
+use std::path::PathBuf;
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let model = PathBuf::from(args.get(1).expect("usage: convert MODEL [DICT]"));
+    let dict = args
+        .get(2)
+        .cloned()
+        .unwrap_or_else(|| "/usr/share/skk/SKK-JISYO.L".into());
+    let dir = std::env::temp_dir().join(format!("dll-convert-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("dictionary_list"),
+        format!("type=file,file={dict},mode=readonly\n"),
+    )
+    .unwrap();
+    let paths = |base: Vec<PathBuf>| Paths {
+        fcitx_config_dir: dir.clone(),
+        dictionary_list: Some(dir.join("dictionary_list")),
+        base_models: base,
+        user_model: dir.join("none.ngram"),
+    };
+    let mut config = Config {
+        learn: false,
+        ..Config::default()
+    };
+    let env = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<f64>().ok());
+    if let Some(v) = env("DLL_DISCOUNT") {
+        config.rank.frequency_discount = v;
+    }
+    if let Some(v) = env("DLL_PRIOR") {
+        config.rank.prior_weight = v;
+    }
+    let dll = Engine::new(paths(vec![model]), config.clone());
+    let plain = Engine::new(paths(vec![]), config);
+    let (mut cases, mut dll_ok, mut dict_ok) = (0, 0, 0);
+    for line in std::io::stdin().lock().lines() {
+        let line = line.unwrap();
+        let mut cols = line.split('\t');
+        let (Some(left), Some(keys)) = (cols.next(), cols.next()) else {
+            continue;
+        };
+        let expected = cols.next();
+        let show = |engine: &std::rc::Rc<Engine>| -> Vec<String> {
+            let state = State::new(engine.clone());
+            state.set_surrounding(Some((left.to_string(), String::new())));
+            state.process_keys(keys);
+            state
+                .candidates()
+                .into_iter()
+                .take(5)
+                .map(|c| c.text)
+                .collect()
+        };
+        let (a, b) = (show(&dll), show(&plain));
+        let mark = |v: &[String]| match expected {
+            Some(e) if v.first().map(String::as_str) == Some(e) => "o",
+            Some(_) => "x",
+            None => " ",
+        };
+        if let Some(e) = expected {
+            cases += 1;
+            dll_ok += usize::from(a.first().map(String::as_str) == Some(e));
+            dict_ok += usize::from(b.first().map(String::as_str) == Some(e));
+        }
+        println!(
+            "{left} + {keys}\n  {} DLL : {}\n  {} 辞書: {}",
+            mark(&a),
+            a.join(" "),
+            mark(&b),
+            b.join(" ")
+        );
+    }
+    if cases > 0 {
+        println!("first candidate right: DLL {dll_ok}/{cases}, dictionary {dict_ok}/{cases}");
+    }
+    std::fs::remove_dir_all(dir).ok();
+}

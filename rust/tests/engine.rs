@@ -41,7 +41,7 @@ fn fixture(name: &str, corpus: &str) -> Fixture {
     .unwrap();
     let mut base = NgramCounts::new(3);
     base.add_text("", corpus);
-    base.save(&dir.join("dll/base.ngram")).unwrap();
+    base.save_compact(&dir.join("dll/base.ngram")).unwrap();
     let paths = Paths {
         fcitx_config_dir: dir.clone(),
         dictionary_list: Some(dir.join("dictionary_list")),

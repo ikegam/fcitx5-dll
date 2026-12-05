@@ -38,10 +38,11 @@ endif()
 set(CARGO_TARGET_DIR "${CMAKE_BINARY_DIR}/cargo")
 set(DLL_CORE_LIB "${CARGO_TARGET_DIR}/${CARGO_PROFILE_DIR}/libdll.a")
 set(DLL_TRAIN_BIN "${CARGO_TARGET_DIR}/${CARGO_PROFILE_DIR}/dll-train")
+set(DLL_CORPUS_BIN "${CARGO_TARGET_DIR}/${CARGO_PROFILE_DIR}/dll-corpus")
 file(GLOB_RECURSE DLL_CORE_SOURCES CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/rust/src/*.rs")
 add_custom_command(
-  OUTPUT "${DLL_CORE_LIB}" "${DLL_TRAIN_BIN}"
+  OUTPUT "${DLL_CORE_LIB}" "${DLL_TRAIN_BIN}" "${DLL_CORPUS_BIN}"
   COMMAND ${CMAKE_COMMAND} -E env CARGO_TARGET_DIR=${CARGO_TARGET_DIR}
           ${CARGO} build ${CARGO_PROFILE_FLAG} --locked
           --manifest-path "${CMAKE_SOURCE_DIR}/rust/Cargo.toml"
@@ -49,7 +50,7 @@ add_custom_command(
           "${CMAKE_SOURCE_DIR}/rust/build.rs"
   COMMENT "Building the Rust core with cargo"
   VERBATIM)
-add_custom_target(dll-core DEPENDS "${DLL_CORE_LIB}" "${DLL_TRAIN_BIN}")
+add_custom_target(dll-core DEPENDS "${DLL_CORE_LIB}" "${DLL_TRAIN_BIN}" "${DLL_CORPUS_BIN}")
 add_library(DllCore STATIC IMPORTED GLOBAL)
 set_target_properties(DllCore PROPERTIES IMPORTED_LOCATION "${DLL_CORE_LIB}")
 add_dependencies(DllCore dll-core)
@@ -58,7 +59,7 @@ set_target_properties(DllCore PROPERTIES INTERFACE_LINK_LIBRARIES "${LIBSKK_LINK
 add_subdirectory(po)
 add_subdirectory(src)
 
-install(PROGRAMS "${DLL_TRAIN_BIN}" DESTINATION "${CMAKE_INSTALL_BINDIR}")
+install(PROGRAMS "${DLL_TRAIN_BIN}" "${DLL_CORPUS_BIN}" DESTINATION "${CMAKE_INSTALL_BINDIR}")
 
 if (ENABLE_TEST)
   enable_testing()

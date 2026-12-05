@@ -7,13 +7,27 @@
 //! same reading are compared by how naturally each one continues the text
 //! before the cursor.
 //!
-//! On-disk format (UTF-8 text, one gram per line):
+//! Two on-disk formats:
 //!
-//! ```text
-//! DLLNGRAM 1
-//! order 3
-//! <gram>\t<count>
-//! ```
+//! - Text, used for the learned user model (one gram per line):
+//!
+//!   ```text
+//!   DLLNGRAM 1
+//!   order 3
+//!   <gram>\t<count>
+//!   ```
+//!
+//! - Compact binary, written by `dll-train` for base models. It is read
+//!   into memory as is and searched with binary search, so a model of
+//!   millions of grams loads fast and takes about its file size in memory.
+//!   All integers little-endian:
+//!
+//!   ```text
+//!   "DLLNGRMB" | version u32 = 1 | order u32 | total u64 | n u64
+//!   offsets [u32; n + 1]   start of each gram in the blob
+//!   counts  [u32; n]
+//!   blob    grams in UTF-8, concatenated, sorted bytewise
+//!   ```
 //!
 //! Grams containing tabs or newlines are never stored.
 
@@ -24,12 +38,108 @@ use std::path::Path;
 
 pub const DEFAULT_ORDER: usize = 3;
 const MAGIC: &str = "DLLNGRAM 1";
+const COMPACT_MAGIC: &[u8; 8] = b"DLLNGRMB";
+const COMPACT_HEADER: usize = 8 + 4 + 4 + 8 + 8;
 const BACKOFF: f64 = 0.4;
+
+/// Read-only counts in the compact binary layout.
+#[derive(Debug, Clone)]
+struct Compact {
+    data: Vec<u8>,
+    n: usize,
+}
+
+impl Compact {
+    fn u32_at(&self, pos: usize) -> u32 {
+        u32::from_le_bytes(self.data[pos..pos + 4].try_into().unwrap())
+    }
+
+    fn offset(&self, i: usize) -> usize {
+        self.u32_at(COMPACT_HEADER + 4 * i) as usize
+    }
+
+    fn blob_start(&self) -> usize {
+        COMPACT_HEADER + 4 * (self.n + 1) + 4 * self.n
+    }
+
+    fn gram(&self, i: usize) -> &[u8] {
+        let b = self.blob_start();
+        &self.data[b + self.offset(i)..b + self.offset(i + 1)]
+    }
+
+    fn count_at(&self, i: usize) -> u32 {
+        self.u32_at(COMPACT_HEADER + 4 * (self.n + 1) + 4 * i)
+    }
+
+    fn count(&self, gram: &str) -> u32 {
+        let key = gram.as_bytes();
+        let (mut lo, mut hi) = (0, self.n);
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            match self.gram(mid).cmp(key) {
+                std::cmp::Ordering::Less => lo = mid + 1,
+                std::cmp::Ordering::Greater => hi = mid,
+                std::cmp::Ordering::Equal => return self.count_at(mid),
+            }
+        }
+        0
+    }
+
+    fn iter(&self) -> impl Iterator<Item = (&str, u32)> {
+        (0..self.n).map(|i| {
+            (
+                std::str::from_utf8(self.gram(i)).unwrap_or(""),
+                self.count_at(i),
+            )
+        })
+    }
+
+    /// Checks the layout so lookups cannot index out of bounds.
+    fn parse(data: Vec<u8>) -> io::Result<(Self, usize, u64)> {
+        let bad = |m: &str| io::Error::new(io::ErrorKind::InvalidData, m.to_string());
+        if data.len() < COMPACT_HEADER || &data[..8] != COMPACT_MAGIC {
+            return Err(bad("not a compact DLL n-gram file"));
+        }
+        let rd32 = |p: usize| u32::from_le_bytes(data[p..p + 4].try_into().unwrap());
+        let rd64 = |p: usize| u64::from_le_bytes(data[p..p + 8].try_into().unwrap());
+        if rd32(8) != 1 {
+            return Err(bad("unsupported compact model version"));
+        }
+        let order = rd32(12) as usize;
+        let total = rd64(16);
+        let n = usize::try_from(rd64(24)).map_err(|_| bad("bad gram count"))?;
+        let blob = n
+            .checked_mul(8)
+            .and_then(|x| x.checked_add(4 + COMPACT_HEADER))
+            .filter(|&b| b <= data.len())
+            .ok_or_else(|| bad("truncated compact model"))?;
+        let c = Compact { data, n };
+        let blob_len = c.data.len() - blob;
+        let mut prev = 0;
+        for i in 0..=n {
+            let off = c.offset(i);
+            if off < prev || off > blob_len {
+                return Err(bad("corrupt compact model offsets"));
+            }
+            prev = off;
+        }
+        if order == 0 {
+            return Err(bad("bad order"));
+        }
+        Ok((c, order, total))
+    }
+}
+
+#[derive(Debug, Clone)]
+enum Store {
+    Map(HashMap<Box<str>, u32>),
+    Compact(Compact),
+}
 
 #[derive(Debug, Clone)]
 pub struct NgramCounts {
     order: usize,
-    grams: HashMap<Box<str>, u32>,
+    store: Store,
     /// Total number of characters counted (sum of unigram counts).
     total: u64,
 }
@@ -39,7 +149,7 @@ impl NgramCounts {
         assert!(order >= 1, "n-gram order must be at least 1");
         Self {
             order,
-            grams: HashMap::new(),
+            store: Store::Map(HashMap::new()),
             total: 0,
         }
     }
@@ -49,11 +159,14 @@ impl NgramCounts {
     }
 
     pub fn len(&self) -> usize {
-        self.grams.len()
+        match &self.store {
+            Store::Map(m) => m.len(),
+            Store::Compact(c) => c.n,
+        }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.grams.is_empty()
+        self.len() == 0
     }
 
     pub fn total(&self) -> u64 {
@@ -61,63 +174,155 @@ impl NgramCounts {
     }
 
     pub fn count(&self, gram: &str) -> u32 {
-        self.grams.get(gram).copied().unwrap_or(0)
+        match &self.store {
+            Store::Map(m) => m.get(gram).copied().unwrap_or(0),
+            Store::Compact(c) => c.count(gram),
+        }
+    }
+
+    /// The counts as a mutable map, converting a compact model if needed.
+    fn map_mut(&mut self) -> &mut HashMap<Box<str>, u32> {
+        if let Store::Compact(c) = &self.store {
+            let m = c.iter().map(|(g, n)| (g.into(), n)).collect();
+            self.store = Store::Map(m);
+        }
+        match &mut self.store {
+            Store::Map(m) => m,
+            Store::Compact(_) => unreachable!(),
+        }
     }
 
     /// Count the grams of `text`. `context` is text that came right before
     /// it: grams that start in the context and end in `text` are counted,
     /// grams entirely inside the context are not.
     pub fn add_text(&mut self, context: &str, text: &str) {
+        let order = self.order;
         let ctx: Vec<char> = context.chars().collect();
-        let keep = ctx.len().saturating_sub(self.order - 1);
+        let keep = ctx.len().saturating_sub(order - 1);
         let mut chars: Vec<char> = ctx[keep..].to_vec();
         let start = chars.len();
         chars.extend(text.chars());
 
+        let mut added = 0;
+        let grams = self.map_mut();
+        let mut gram = String::new();
         for end in start..chars.len() {
             if is_separator(chars[end]) {
                 continue;
             }
-            self.total += 1;
-            let mut gram = String::new();
-            for k in 1..=self.order.min(end + 1) {
+            added += 1;
+            gram.clear();
+            for k in 1..=order.min(end + 1) {
                 let c = chars[end + 1 - k];
                 if is_separator(c) {
                     break;
                 }
                 gram.insert(0, c);
-                *self.grams.entry(gram.as_str().into()).or_insert(0) += 1;
+                if let Some(n) = grams.get_mut(gram.as_str()) {
+                    *n += 1;
+                } else {
+                    grams.insert(gram.as_str().into(), 1);
+                }
             }
         }
+        self.total += added;
     }
 
     /// Drop grams seen fewer than `min_count` times (unigrams are kept so
     /// that the character inventory survives).
     pub fn prune(&mut self, min_count: u32) {
-        self.grams
+        self.map_mut()
             .retain(|g, c| *c >= min_count || g.chars().nth(1).is_none());
     }
 
-    pub fn save(&self, path: &Path) -> io::Result<()> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
+    /// Keep at most `max` grams: all unigrams, then the most frequent.
+    pub fn limit(&mut self, max: usize) {
+        let grams = self.map_mut();
+        if grams.len() <= max {
+            return;
         }
-        let tmp = path.with_extension("tmp");
-        {
-            let mut w = BufWriter::new(File::create(&tmp)?);
-            writeln!(w, "{MAGIC}")?;
-            writeln!(w, "order {}", self.order)?;
-            let mut grams: Vec<_> = self.grams.iter().collect();
-            grams.sort();
-            for (g, c) in grams {
-                writeln!(w, "{g}\t{c}")?;
-            }
-            w.flush()?;
+        let mut counts: Vec<u32> = grams
+            .iter()
+            .filter(|(g, _)| g.chars().nth(1).is_some())
+            .map(|(_, &c)| c)
+            .collect();
+        let unigrams = grams.len() - counts.len();
+        let room = max.saturating_sub(unigrams);
+        if room >= counts.len() {
+            return;
         }
-        std::fs::rename(tmp, path)
+        // Count of the room-th most frequent gram; ties at it are dropped
+        // so the result never exceeds max.
+        counts.sort_unstable_by(|a, b| b.cmp(a));
+        let cut = counts[room];
+        grams.retain(|g, c| *c > cut || g.chars().nth(1).is_none());
     }
 
+    /// Write the text format (used for the learned model).
+    pub fn save(&self, path: &Path) -> io::Result<()> {
+        write_atomic(path, |w| {
+            writeln!(w, "{MAGIC}")?;
+            writeln!(w, "order {}", self.order)?;
+            for (g, c) in self.sorted() {
+                writeln!(w, "{g}\t{c}")?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Write the compact binary format (used for base models).
+    pub fn save_compact(&self, path: &Path) -> io::Result<()> {
+        let grams = self.sorted();
+        let too_big = || io::Error::new(io::ErrorKind::InvalidInput, "model too large");
+        write_atomic(path, |w| {
+            w.write_all(COMPACT_MAGIC)?;
+            w.write_all(&1u32.to_le_bytes())?;
+            w.write_all(&(self.order as u32).to_le_bytes())?;
+            w.write_all(&self.total.to_le_bytes())?;
+            w.write_all(&(grams.len() as u64).to_le_bytes())?;
+            let mut off: u32 = 0;
+            w.write_all(&off.to_le_bytes())?;
+            for (g, _) in &grams {
+                off = off.checked_add(g.len() as u32).ok_or_else(too_big)?;
+                w.write_all(&off.to_le_bytes())?;
+            }
+            for (_, c) in &grams {
+                w.write_all(&c.to_le_bytes())?;
+            }
+            for (g, _) in &grams {
+                w.write_all(g.as_bytes())?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Grams sorted bytewise.
+    fn sorted(&self) -> Vec<(&str, u32)> {
+        let mut v: Vec<(&str, u32)> = match &self.store {
+            Store::Map(m) => m.iter().map(|(g, &c)| (&**g, c)).collect(),
+            Store::Compact(c) => c.iter().collect(),
+        };
+        v.sort_unstable_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+        v
+    }
+
+    /// Load either format.
     pub fn load(path: &Path) -> io::Result<Self> {
+        let mut head = [0u8; 8];
+        {
+            use std::io::Read;
+            let mut f = File::open(path)?;
+            let n = f.read(&mut head)?;
+            if n == 8 && &head == COMPACT_MAGIC {
+                drop(f);
+                let (c, order, total) = Compact::parse(std::fs::read(path)?)?;
+                return Ok(Self {
+                    order,
+                    store: Store::Compact(c),
+                    total,
+                });
+            }
+        }
         let r = BufReader::new(File::open(path)?);
         let mut lines = r.lines();
         let bad = |m: &str| io::Error::new(io::ErrorKind::InvalidData, m.to_string());
@@ -131,6 +336,8 @@ impl NgramCounts {
             .filter(|&n: &usize| n >= 1)
             .ok_or_else(|| bad("missing order line"))?;
         let mut m = Self::new(order);
+        let mut total = 0;
+        let grams = m.map_mut();
         for line in lines {
             let line = line?;
             let Some((g, c)) = line.rsplit_once('\t') else {
@@ -141,12 +348,31 @@ impl NgramCounts {
                 continue;
             }
             if g.chars().nth(1).is_none() {
-                m.total += u64::from(c);
+                total += u64::from(c);
             }
-            m.grams.insert(g.into(), c);
+            grams.insert(g.into(), c);
         }
+        m.total = total;
         Ok(m)
     }
+}
+
+fn write_atomic(
+    path: &Path,
+    body: impl FnOnce(&mut BufWriter<File>) -> io::Result<()>,
+) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    let tmp = path.with_extension("tmp");
+    {
+        let mut w = BufWriter::new(File::create(&tmp)?);
+        body(&mut w)?;
+        w.flush()?;
+    }
+    std::fs::rename(tmp, path)
 }
 
 fn is_separator(c: char) -> bool {
@@ -293,6 +519,42 @@ mod tests {
         lm.learn("", "機関");
         lm.learn("", "機関");
         assert!(lm.score("", "機関") > lm.score("", "期間"));
+    }
+
+    #[test]
+    fn compact_round_trip() {
+        let mut m = NgramCounts::new(3);
+        m.add_text("", "今日は晴れ。明日も晴れ。");
+        let dir = std::env::temp_dir().join(format!("dll-compact-{}", std::process::id()));
+        let path = dir.join("m.bin");
+        m.save_compact(&path).unwrap();
+        let l = NgramCounts::load(&path).unwrap();
+        assert!(matches!(l.store, Store::Compact(_)));
+        assert_eq!(l.order(), 3);
+        assert_eq!(l.total(), m.total());
+        assert_eq!(l.len(), m.len());
+        for g in ["晴", "晴れ", "は晴れ", "明日も", "。"] {
+            assert_eq!(l.count(g), m.count(g), "{g}");
+        }
+        assert_eq!(l.count("雨"), 0);
+        assert_eq!(l.count(""), 0);
+        // Truncated files are rejected, not read out of bounds.
+        let data = std::fs::read(&path).unwrap();
+        std::fs::write(&path, &data[..data.len() / 2]).unwrap();
+        assert!(NgramCounts::load(&path).is_err());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn limit_keeps_unigrams_and_frequent_grams() {
+        let mut m = NgramCounts::new(2);
+        m.add_text("", "ああああいう");
+        // Unigrams あ い う, bigrams ああ(3) あい(1) いう(1).
+        m.limit(4);
+        assert_eq!(m.count("ああ"), 3);
+        assert_eq!(m.count("あい"), 0);
+        assert_eq!(m.count("う"), 1);
+        assert!(m.len() <= 4);
     }
 
     #[test]

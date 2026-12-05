@@ -15,3 +15,11 @@ path = "src/bin/dll-train.rs"
 [profile.release]
 panic = "abort"
 lto = true
+
+[dependencies]
+serde_json = "1"
+ureq = "2"
+
+[[bin]]
+name = "dll-corpus"
+path = "src/bin/dll-corpus.rs"
