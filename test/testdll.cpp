@@ -78,12 +78,12 @@ void testContextRanking(Instance *instance) {
             "dll-input-mode-katakana");
         FCITX_ASSERT(hiragana && katakana);
 
-        // Changing the mode shows our own popup, which names DLL.
+        // Changing the mode shows our own popup with the mode.
         ic->inputPanel().reset();
         katakana->activate(ic);
         FCITX_ASSERT(katakana->isChecked(ic));
         auto info = ic->inputPanel().overlayMessage().toString();
-        FCITX_ASSERT(info.starts_with("DLL")) << info;
+        FCITX_ASSERT(info.starts_with("\xe3\x82\xa2")) << info; // ア
         hiragana->activate(ic);
         FCITX_ASSERT(hiragana->isChecked(ic));
 

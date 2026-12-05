@@ -529,7 +529,7 @@ void DllIMState::showModeInfo() {
     if (!status) {
         return;
     }
-    modeInfo_ = Text(stringutils::concat("DLL  ", status->label, "  ",
+    modeInfo_ = Text(stringutils::concat(status->label, "  ",
                                          _(status->description)));
     modeInfoTimer_ = instance->eventLoop().addTimeEvent(
         CLOCK_MONOTONIC,
