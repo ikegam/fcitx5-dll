@@ -1,0 +1,687 @@
+//! The DLL engine: libskk does the SKK part, the n-gram model reorders the
+//! candidates libskk finds.
+//!
+//! Reordering works by rewriting candidates in place when libskk emits the
+//! candidate list's `populated` signal: candidate `i` gets the text,
+//! annotation and output of the candidate ranked `i`-th. libskk then shows,
+//! commits and learns the reordered list as if its dictionaries had
+//! returned it in that order.
+//!
+//! Everything here runs on fcitx5's single thread.
+
+use crate::dictlist::{self, DictSpec, PathEnv};
+use crate::ffi::*;
+use crate::ngram::{LanguageModel, NgramCounts, DEFAULT_ORDER};
+use crate::rank::{self, RankOptions};
+use std::cell::{Cell, RefCell};
+use std::ffi::{c_char, c_int, c_uint, CStr, CString};
+use std::path::PathBuf;
+use std::ptr::{self, NonNull};
+use std::rc::Rc;
+
+/// Owned reference to a GObject.
+struct GObj<T>(NonNull<T>);
+
+impl<T> GObj<T> {
+    /// Takes ownership of a new reference; `None` for null.
+    unsafe fn from_full(p: *mut T) -> Option<Self> {
+        NonNull::new(p).map(Self)
+    }
+    fn as_ptr(&self) -> *mut T {
+        self.0.as_ptr()
+    }
+}
+
+impl<T> Clone for GObj<T> {
+    fn clone(&self) -> Self {
+        unsafe { g_object_ref(self.as_ptr().cast()) };
+        Self(self.0)
+    }
+}
+
+impl<T> Drop for GObj<T> {
+    fn drop(&mut self) {
+        unsafe { g_object_unref(self.as_ptr().cast()) }
+    }
+}
+
+unsafe fn take_error(err: *mut GError) -> Option<String> {
+    if err.is_null() {
+        return None;
+    }
+    let msg = cstr_lossy((*err).message);
+    g_error_free(err);
+    Some(msg)
+}
+
+unsafe fn cstr_lossy(p: *const c_char) -> String {
+    if p.is_null() {
+        String::new()
+    } else {
+        CStr::from_ptr(p).to_string_lossy().into_owned()
+    }
+}
+
+/// Owns a string allocated by GLib.
+unsafe fn take_gstring(p: *mut c_char) -> String {
+    let s = cstr_lossy(p);
+    if !p.is_null() {
+        g_free(p.cast());
+    }
+    s
+}
+
+fn cstring(s: &str) -> CString {
+    CString::new(s.replace('\0', "")).unwrap()
+}
+
+pub fn init() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| unsafe { skk_init() });
+}
+
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub page_size: u32,
+    /// Number of conversions shown inline before the candidate window opens.
+    pub page_start: u32,
+    pub period_style: i32,
+    pub egg_like_newline: bool,
+    pub rule: String,
+    pub input_mode: i32,
+    pub rank: RankOptions,
+    /// Learn from committed text.
+    pub learn: bool,
+    pub user_weight: f64,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            page_size: 7,
+            page_start: 4,
+            period_style: 0,
+            egg_like_newline: false,
+            rule: "default".into(),
+            input_mode: 0,
+            rank: RankOptions::default(),
+            learn: true,
+            user_weight: 4.0,
+        }
+    }
+}
+
+/// Files the engine reads and writes.
+#[derive(Debug, Clone)]
+pub struct Paths {
+    /// The user's fcitx5 data dir; `$FCITX_CONFIG_DIR` in dictionary_list.
+    pub fcitx_config_dir: PathBuf,
+    /// dictionary_list to read (user's copy or the installed default).
+    pub dictionary_list: Option<PathBuf>,
+    /// Base n-gram models, first existing one wins.
+    pub base_models: Vec<PathBuf>,
+    /// Where the learned model is kept.
+    pub user_model: PathBuf,
+}
+
+pub struct Engine {
+    paths: Paths,
+    config: RefCell<Config>,
+    dicts: RefCell<Vec<GObj<SkkDict>>>,
+    rule: RefCell<Option<GObj<SkkRule>>>,
+    lm: RefCell<LanguageModel>,
+    user_dirty: Cell<bool>,
+    /// A context that holds the dictionaries, used to save them.
+    saver: RefCell<Option<GObj<SkkContext>>>,
+}
+
+impl Engine {
+    pub fn new(paths: Paths, config: Config) -> Rc<Self> {
+        init();
+        let base = paths
+            .base_models
+            .iter()
+            .find(|p| p.exists())
+            .and_then(|p| match NgramCounts::load(p) {
+                Ok(m) => Some(m),
+                Err(e) => {
+                    log(&format!("failed to load model {}: {e}", p.display()));
+                    None
+                }
+            })
+            .unwrap_or_else(|| NgramCounts::new(DEFAULT_ORDER));
+        let user = if paths.user_model.exists() {
+            NgramCounts::load(&paths.user_model).unwrap_or_else(|e| {
+                log(&format!(
+                    "failed to load {}: {e}",
+                    paths.user_model.display()
+                ));
+                NgramCounts::new(base.order())
+            })
+        } else {
+            NgramCounts::new(base.order())
+        };
+        let lm = LanguageModel::new(base, user, config.user_weight);
+        let engine = Rc::new(Self {
+            paths,
+            config: RefCell::new(config),
+            dicts: RefCell::new(Vec::new()),
+            rule: RefCell::new(None),
+            lm: RefCell::new(lm),
+            user_dirty: Cell::new(false),
+            saver: RefCell::new(None),
+        });
+        engine.reload_dictionaries();
+        engine.reload_rule();
+        engine
+    }
+
+    pub fn config(&self) -> Config {
+        self.config.borrow().clone()
+    }
+
+    /// Apply a new configuration. Callers then call `State::apply_config`
+    /// on every state.
+    pub fn set_config(&self, config: Config) {
+        let rule_changed = config.rule != self.config.borrow().rule;
+        self.lm.borrow_mut().user_weight = config.user_weight;
+        *self.config.borrow_mut() = config;
+        if rule_changed {
+            self.reload_rule();
+        }
+    }
+
+    pub fn reload_dictionaries(&self) {
+        self.save();
+        let specs = self
+            .paths
+            .dictionary_list
+            .as_deref()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .map(|text| {
+                let env = PathEnv {
+                    fcitx_config_dir: &self.paths.fcitx_config_dir,
+                    xdg_data_dirs: dictlist::xdg_data_dirs(),
+                };
+                dictlist::parse(&text, &env)
+            })
+            .unwrap_or_default();
+        let dicts: Vec<_> = specs.iter().filter_map(open_dict).collect();
+        unsafe {
+            let mut raw: Vec<*mut SkkDict> = dicts.iter().map(|d| d.as_ptr()).collect();
+            *self.saver.borrow_mut() =
+                GObj::from_full(skk_context_new(raw.as_mut_ptr(), raw.len() as c_int));
+        }
+        *self.dicts.borrow_mut() = dicts;
+    }
+
+    fn reload_rule(&self) {
+        let name = self.config.borrow().rule.clone();
+        let rule = load_rule(&name).or_else(|| {
+            log(&format!("failed to load rule {name}, using default"));
+            load_rule("default")
+        });
+        *self.rule.borrow_mut() = rule;
+    }
+
+    pub fn has_rule(&self) -> bool {
+        self.rule.borrow().is_some()
+    }
+
+    /// Write the learned model and the SKK user dictionaries.
+    pub fn save(&self) {
+        if let Some(saver) = self.saver.borrow().as_ref() {
+            let mut err = ptr::null_mut();
+            unsafe {
+                skk_context_save_dictionaries(saver.as_ptr(), &mut err);
+                if let Some(e) = take_error(err) {
+                    log(&format!("failed to save dictionaries: {e}"));
+                }
+            }
+        }
+        if self.user_dirty.get() {
+            match self.lm.borrow().user.save(&self.paths.user_model) {
+                Ok(()) => self.user_dirty.set(false),
+                Err(e) => log(&format!(
+                    "failed to save {}: {e}",
+                    self.paths.user_model.display()
+                )),
+            }
+        }
+    }
+
+    fn learn(&self, context: &str, text: &str) {
+        self.lm.borrow_mut().learn(context, text);
+        self.user_dirty.set(true);
+    }
+
+    pub fn model_stats(&self) -> (usize, usize) {
+        let lm = self.lm.borrow();
+        (lm.base.len(), lm.user.len())
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        self.save();
+    }
+}
+
+fn open_dict(spec: &DictSpec) -> Option<GObj<SkkDict>> {
+    let mut err = ptr::null_mut();
+    let p = unsafe {
+        match spec {
+            DictSpec::File { path, encoding } => skk_file_dict_new(
+                cstring(&path.to_string_lossy()).as_ptr(),
+                cstring(encoding).as_ptr(),
+                &mut err,
+            ),
+            DictSpec::Cdb { path, encoding } => skk_cdb_dict_new(
+                cstring(&path.to_string_lossy()).as_ptr(),
+                cstring(encoding).as_ptr(),
+                &mut err,
+            ),
+            DictSpec::User { path, encoding } => {
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent).ok();
+                }
+                skk_user_dict_new(
+                    cstring(&path.to_string_lossy()).as_ptr(),
+                    cstring(encoding).as_ptr(),
+                    &mut err,
+                )
+            }
+            DictSpec::Server {
+                host,
+                port,
+                encoding,
+            } => skk_skk_serv_new(
+                cstring(host).as_ptr(),
+                *port,
+                cstring(encoding).as_ptr(),
+                &mut err,
+            ),
+        }
+    };
+    if let Some(e) = unsafe { take_error(err) } {
+        log(&format!("failed to open dictionary {spec:?}: {e}"));
+    }
+    unsafe { GObj::from_full(p) }
+}
+
+fn load_rule(name: &str) -> Option<GObj<SkkRule>> {
+    unsafe {
+        let meta = skk_rule_find_rule(cstring(name).as_ptr());
+        if meta.is_null() {
+            return None;
+        }
+        let mut err = ptr::null_mut();
+        let rule = skk_rule_new((*meta).name, &mut err);
+        skk_rule_metadata_free(meta);
+        if let Some(e) = take_error(err) {
+            log(&format!("failed to load rule {name}: {e}"));
+        }
+        GObj::from_full(rule)
+    }
+}
+
+fn log(msg: &str) {
+    eprintln!("dll: {msg}");
+}
+
+const AUTO_START_HENKAN_KEYWORDS: &[&str] = &[
+    "を", "、", "。", "．", "，", "？", "」", "！", "；", "：", ")", ";", ":", "）", "”", "】",
+    "』", "》", "〉", "｝", "］", "〕", "}", "]", "?", ".", ",", "!",
+];
+
+/// How much committed text a state remembers as context when the
+/// application does not report surrounding text.
+const HISTORY_CHARS: usize = 32;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Preedit {
+    pub text: String,
+    /// Highlighted span, in characters.
+    pub highlight_offset: u32,
+    pub highlight_len: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Candidate {
+    pub text: String,
+    pub annotation: String,
+}
+
+/// Per-input-context state. Always lives in a `Box` (libskk signal handlers
+/// hold a pointer to it).
+pub struct State {
+    engine: Rc<Engine>,
+    ctx: GObj<SkkContext>,
+    /// Text committed recently through this state.
+    history: RefCell<String>,
+    /// (before cursor, after cursor) as last reported by the application.
+    surrounding: RefCell<Option<(String, String)>>,
+    learning: Cell<bool>,
+}
+
+impl State {
+    pub fn new(engine: Rc<Engine>) -> Box<Self> {
+        init();
+        let ctx = unsafe { GObj::from_full(skk_context_new(ptr::null_mut(), 0)) }
+            .expect("skk_context_new returned null");
+        unsafe {
+            let words: Vec<CString> = AUTO_START_HENKAN_KEYWORDS
+                .iter()
+                .map(|s| cstring(s))
+                .collect();
+            let mut ptrs: Vec<*mut c_char> = words.iter().map(|s| s.as_ptr().cast_mut()).collect();
+            skk_context_set_auto_start_henkan_keywords(
+                ctx.as_ptr(),
+                ptrs.as_mut_ptr(),
+                ptrs.len() as c_int,
+            );
+        }
+        let state = Box::new(Self {
+            engine,
+            ctx,
+            history: RefCell::new(String::new()),
+            surrounding: RefCell::new(None),
+            learning: Cell::new(true),
+        });
+        unsafe {
+            let cb: unsafe extern "C" fn(*mut SkkCandidateList, gpointer) = on_populated;
+            g_signal_connect_data(
+                state.list().cast(),
+                c"populated".as_ptr(),
+                Some(std::mem::transmute::<
+                    unsafe extern "C" fn(*mut SkkCandidateList, gpointer),
+                    unsafe extern "C" fn(),
+                >(cb)),
+                (&*state as *const State).cast_mut().cast(),
+                ptr::null_mut(),
+                0,
+            );
+        }
+        state.apply_config();
+        state.set_input_mode(state.engine.config().input_mode);
+        state
+    }
+
+    fn list(&self) -> *mut SkkCandidateList {
+        unsafe { skk_context_get_candidates(self.ctx.as_ptr()) }
+    }
+
+    pub fn apply_config(&self) {
+        let cfg = self.engine.config();
+        unsafe {
+            let ctx = self.ctx.as_ptr();
+            skk_candidate_list_set_page_start(self.list(), cfg.page_start);
+            skk_candidate_list_set_page_size(self.list(), cfg.page_size.max(1));
+            skk_context_set_period_style(ctx, cfg.period_style);
+            skk_context_set_egg_like_newline(ctx, cfg.egg_like_newline as gboolean);
+            if let Some(rule) = self.engine.rule.borrow().as_ref() {
+                skk_context_set_typing_rule(ctx, rule.as_ptr());
+            }
+            let mut raw: Vec<*mut SkkDict> = self
+                .engine
+                .dicts
+                .borrow()
+                .iter()
+                .map(|d| d.as_ptr())
+                .collect();
+            skk_context_set_dictionaries(ctx, raw.as_mut_ptr(), raw.len() as c_int);
+        }
+    }
+
+    /// Text before and after the cursor, as the application reports it.
+    /// `None` when the application does not support surrounding text.
+    pub fn set_surrounding(&self, around: Option<(String, String)>) {
+        *self.surrounding.borrow_mut() = around;
+    }
+
+    /// Turn learning off for password and other sensitive fields.
+    pub fn set_learning(&self, on: bool) {
+        self.learning.set(on);
+    }
+
+    /// Forget the context (focus moved elsewhere).
+    pub fn clear_context(&self) {
+        self.history.borrow_mut().clear();
+        *self.surrounding.borrow_mut() = None;
+    }
+
+    fn left_context(&self) -> String {
+        match self.surrounding.borrow().as_ref() {
+            Some((before, _)) => before.clone(),
+            None => self.history.borrow().clone(),
+        }
+    }
+
+    fn right_context(&self) -> String {
+        match self.surrounding.borrow().as_ref() {
+            Some((_, after)) => after.clone(),
+            None => String::new(),
+        }
+    }
+
+    /// Feed one key. Returns whether libskk consumed it. Text to commit is
+    /// returned by `take_output`.
+    pub fn process_key(&self, keysym: u32, modifiers: u32) -> bool {
+        unsafe {
+            let key = skk_key_event_new_from_x_keysym(keysym, modifiers, ptr::null_mut());
+            let Some(key) = GObj::from_full(key) else {
+                return false;
+            };
+            skk_context_process_key_event(self.ctx.as_ptr(), key.as_ptr()) != 0
+        }
+    }
+
+    /// Feed a libskk key sequence such as `"K a w a SPC"` (for tests).
+    pub fn process_keys(&self, keys: &str) -> bool {
+        unsafe { skk_context_process_key_events(self.ctx.as_ptr(), cstring(keys).as_ptr()) != 0 }
+    }
+
+    /// Text libskk wants committed since the last call, if any. Committed
+    /// text becomes context and, when learning is on, trains the model.
+    pub fn take_output(&self) -> Option<String> {
+        let out = unsafe { take_gstring(skk_context_poll_output(self.ctx.as_ptr())) };
+        if out.is_empty() {
+            return None;
+        }
+        let left = self.left_context();
+        if self.learning.get() && self.engine.config().learn {
+            self.engine.learn(&left, &out);
+        }
+        let mut history = self.history.borrow_mut();
+        history.push_str(&out);
+        let n = history.chars().count();
+        if n > HISTORY_CHARS {
+            let (i, _) = history.char_indices().nth(n - HISTORY_CHARS).unwrap();
+            history.drain(..i);
+        }
+        // The application will report the new text on the next key; until
+        // then keep our copy in step.
+        if let Some((before, _)) = self.surrounding.borrow_mut().as_mut() {
+            before.push_str(&out);
+        }
+        Some(out)
+    }
+
+    pub fn reset(&self) {
+        unsafe { skk_context_reset(self.ctx.as_ptr()) }
+    }
+
+    pub fn preedit(&self) -> Preedit {
+        unsafe {
+            let ctx = self.ctx.as_ptr();
+            let text = cstr_lossy(skk_context_get_preedit(ctx));
+            let (mut offset, mut nchars): (c_uint, c_uint) = (0, 0);
+            if !text.is_empty() {
+                skk_context_get_preedit_underline(ctx, &mut offset, &mut nchars);
+            }
+            Preedit {
+                text,
+                highlight_offset: offset,
+                highlight_len: nchars,
+            }
+        }
+    }
+
+    pub fn input_mode(&self) -> i32 {
+        unsafe { skk_context_get_input_mode(self.ctx.as_ptr()) }
+    }
+
+    pub fn set_input_mode(&self, mode: i32) {
+        unsafe { skk_context_set_input_mode(self.ctx.as_ptr(), mode) }
+    }
+
+    pub fn page_visible(&self) -> bool {
+        unsafe { skk_candidate_list_get_page_visible(self.list()) != 0 }
+    }
+
+    pub fn candidate_count(&self) -> usize {
+        unsafe { skk_candidate_list_get_size(self.list()).max(0) as usize }
+    }
+
+    pub fn candidate(&self, index: usize) -> Option<Candidate> {
+        if index >= self.candidate_count() {
+            return None;
+        }
+        unsafe {
+            let c = skk_candidate_list_get(self.list(), index as c_int);
+            if c.is_null() {
+                return None;
+            }
+            let cand = Candidate {
+                text: cstr_lossy(skk_candidate_get_text(c)),
+                annotation: cstr_lossy(skk_candidate_get_annotation(c)),
+            };
+            g_object_unref(c.cast());
+            Some(cand)
+        }
+    }
+
+    pub fn candidates(&self) -> Vec<Candidate> {
+        (0..self.candidate_count())
+            .filter_map(|i| self.candidate(i))
+            .collect()
+    }
+
+    pub fn cursor_pos(&self) -> i32 {
+        unsafe { skk_candidate_list_get_cursor_pos(self.list()) }
+    }
+
+    pub fn page_start(&self) -> u32 {
+        unsafe { skk_candidate_list_get_page_start(self.list()) }
+    }
+
+    pub fn page_size(&self) -> u32 {
+        unsafe { skk_candidate_list_get_page_size(self.list()) }
+    }
+
+    pub fn select_in_page(&self, index: u32) -> bool {
+        unsafe { skk_candidate_list_select_at(self.list(), index) != 0 }
+    }
+
+    pub fn cursor_up(&self) -> bool {
+        unsafe { skk_candidate_list_cursor_up(self.list()) != 0 }
+    }
+
+    pub fn cursor_down(&self) -> bool {
+        unsafe { skk_candidate_list_cursor_down(self.list()) != 0 }
+    }
+
+    pub fn page_up(&self) -> bool {
+        unsafe { skk_candidate_list_page_up(self.list()) != 0 }
+    }
+
+    pub fn page_down(&self) -> bool {
+        unsafe { skk_candidate_list_page_down(self.list()) != 0 }
+    }
+
+    /// Okurigana typed so far, read from the preedit (`▽かわ*く`).
+    fn okuri(&self) -> String {
+        let text = self.preedit().text;
+        match text.rsplit_once('*') {
+            Some((_, okuri)) => okuri.chars().filter(|c| is_kana(*c)).collect(),
+            None => String::new(),
+        }
+    }
+
+    fn rerank(&self, list: *mut SkkCandidateList) {
+        unsafe {
+            let n = skk_candidate_list_get_size(list);
+            if n < 2 {
+                return;
+            }
+            let items: Vec<*mut SkkCandidate> =
+                (0..n).map(|i| skk_candidate_list_get(list, i)).collect();
+            let okuri_entry = skk_candidate_get_okuri(items[0]) != 0;
+            let texts: Vec<String> = items
+                .iter()
+                .map(|&c| cstr_lossy(skk_candidate_get_text(c)))
+                .collect();
+            let okuri = if okuri_entry {
+                self.okuri()
+            } else {
+                String::new()
+            };
+            let left = self.left_context();
+            let right = self.right_context();
+            let ctx = rank::Context {
+                left: &left,
+                okuri: &okuri,
+                right: &right,
+            };
+            let opts = self.engine.config().rank;
+            let order = rank::rank(&self.engine.lm.borrow(), &texts, &ctx, &opts);
+            if order.iter().enumerate().any(|(i, &j)| i != j) {
+                let fields: Vec<[CString; 3]> = order
+                    .iter()
+                    .map(|&j| {
+                        let c = items[j];
+                        [
+                            cstring(&cstr_lossy(skk_candidate_get_text(c))),
+                            cstring(&cstr_lossy(skk_candidate_get_annotation(c))),
+                            cstring(&cstr_lossy(skk_candidate_get_output(c))),
+                        ]
+                    })
+                    .collect();
+                for (c, [text, annotation, output]) in items.iter().zip(&fields) {
+                    skk_candidate_set_text(*c, text.as_ptr());
+                    skk_candidate_set_annotation(*c, annotation.as_ptr());
+                    skk_candidate_set_output(*c, output.as_ptr());
+                }
+            }
+            for c in items {
+                g_object_unref(c.cast());
+            }
+        }
+    }
+}
+
+fn is_kana(c: char) -> bool {
+    matches!(c, '\u{3041}'..='\u{309F}' | '\u{30A0}'..='\u{30FF}' | '\u{FF66}'..='\u{FF9F}')
+}
+
+impl Drop for State {
+    fn drop(&mut self) {
+        unsafe {
+            // G_SIGNAL_MATCH_DATA
+            g_signal_handlers_disconnect_matched(
+                self.list().cast(),
+                1 << 4,
+                0,
+                0,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                (self as *const State).cast_mut().cast(),
+            );
+        }
+    }
+}
+
+unsafe extern "C" fn on_populated(list: *mut SkkCandidateList, data: gpointer) {
+    let state = &*(data as *const State);
+    state.rerank(list);
+}

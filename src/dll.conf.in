@@ -1,0 +1,7 @@
+[InputMethod]
+Name=DLL
+Icon=fcitx_skk
+LangCode=ja
+Addon=dll
+Label=DLL
+Configurable=True

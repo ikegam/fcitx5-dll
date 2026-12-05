@@ -1,0 +1,8 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#ifndef _TEST_TESTDIR_H_
+#define _TEST_TESTDIR_H_
+
+#define TESTING_SOURCE_DIR "@PROJECT_SOURCE_DIR@"
+#define TESTING_BINARY_DIR "@PROJECT_BINARY_DIR@"
+
+#endif // _TEST_TESTDIR_H_

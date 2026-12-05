@@ -1,0 +1,12 @@
+[Addon]
+Name=DLL
+Comment=SKK with context-aware candidate ranking
+Category=InputMethod
+Version=@PROJECT_VERSION@
+Library=dll
+Type=SharedLibrary
+OnDemand=True
+Configurable=True
+
+[Addon/Dependencies]
+0=core:@REQUIRED_FCITX_VERSION@

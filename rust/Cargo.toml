@@ -1,0 +1,17 @@
+[package]
+name = "dll"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "DLL: SKK with context-aware candidate ranking (character n-gram)"
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[[bin]]
+name = "dll-train"
+path = "src/bin/dll-train.rs"
+
+[profile.release]
+panic = "abort"
+lto = true

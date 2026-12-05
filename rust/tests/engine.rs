@@ -1,0 +1,141 @@
+//! End-to-end tests against the real libskk.
+
+use dll::engine::{Config, Engine, Paths, State};
+use dll::ngram::NgramCounts;
+use std::path::PathBuf;
+use std::rc::Rc;
+
+const DICT: &str = ";; -*- coding: utf-8 -*-\n\
+;; okuri-ari entries.\n\
+かわk /乾/渇/\n\
+;; okuri-nasi entries.\n\
+かわ /川/皮/革/河/\n\
+きかん /期間/機関/器官/\n\
+けんきゅう /研究/\n";
+
+const CORPUS: &str = "喉が渇く。喉が渇いた。洗濯物が乾く。髪が乾いた。\
+りんごの皮をむく。川が流れる。研究機関の発表。";
+
+struct Fixture {
+    dir: PathBuf,
+    engine: Rc<Engine>,
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.dir).ok();
+    }
+}
+
+fn fixture(name: &str, corpus: &str) -> Fixture {
+    let dir = std::env::temp_dir().join(format!("dll-test-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(dir.join("dll")).unwrap();
+    std::fs::write(dir.join("dict"), DICT).unwrap();
+    std::fs::write(
+        dir.join("dictionary_list"),
+        format!(
+            "type=file,file={}/dict,mode=readonly,encoding=UTF-8\n",
+            dir.display()
+        ),
+    )
+    .unwrap();
+    let mut base = NgramCounts::new(3);
+    base.add_text("", corpus);
+    base.save(&dir.join("dll/base.ngram")).unwrap();
+    let paths = Paths {
+        fcitx_config_dir: dir.clone(),
+        dictionary_list: Some(dir.join("dictionary_list")),
+        base_models: vec![dir.join("dll/base.ngram")],
+        user_model: dir.join("dll/user.ngram"),
+    };
+    let engine = Engine::new(paths, Config::default());
+    Fixture { dir, engine }
+}
+
+fn convert(state: &State, before: &str, keys: &str) -> String {
+    state.set_surrounding(Some((before.to_string(), String::new())));
+    state.process_keys(keys);
+    state.process_keys("RET");
+    state.take_output().unwrap_or_default()
+}
+
+#[test]
+fn okurigana_conversion_follows_context() {
+    let f = fixture("okuri", CORPUS);
+    let state = State::new(f.engine.clone());
+    assert_eq!(convert(&state, "喉が", "K a w a K u"), "渇く");
+    assert_eq!(convert(&state, "洗濯物が", "K a w a K u"), "乾く");
+}
+
+#[test]
+fn okuri_nasi_conversion_follows_context() {
+    let f = fixture("nasi", CORPUS);
+    let state = State::new(f.engine.clone());
+    assert_eq!(convert(&state, "りんごの", "K a w a SPC"), "皮");
+    // Unseen left context; "をむく" after the cursor favours 皮.
+    state.set_surrounding(Some(("あの".into(), "をむく".into())));
+    state.process_keys("K a w a SPC RET");
+    assert_eq!(state.take_output().as_deref(), Some("皮"));
+    assert_eq!(convert(&state, "研究", "K i k a n SPC"), "機関");
+}
+
+#[test]
+fn no_context_keeps_dictionary_order() {
+    let f = fixture("noctx", CORPUS);
+    let state = State::new(f.engine.clone());
+    state.process_keys("K a w a K u RET");
+    assert_eq!(state.take_output().as_deref(), Some("乾く"));
+}
+
+#[test]
+fn history_is_used_without_surrounding_text() {
+    let f = fixture("history", CORPUS);
+    let state = State::new(f.engine.clone());
+    state.set_surrounding(None);
+    state.process_keys("K e n k y u u SPC RET");
+    assert_eq!(state.take_output().as_deref(), Some("研究"));
+    state.process_keys("K i k a n SPC RET");
+    assert_eq!(state.take_output().as_deref(), Some("機関"));
+    state.clear_context();
+    state.process_keys("K i k a n SPC RET");
+    assert_eq!(state.take_output().as_deref(), Some("期間"));
+}
+
+#[test]
+fn candidate_window_shows_reordered_list() {
+    let f = fixture("window", CORPUS);
+    let state = State::new(f.engine.clone());
+    state.set_surrounding(Some(("研究".into(), String::new())));
+    state.process_keys("K i k a n SPC");
+    assert!(
+        state.preedit().text.contains("機関"),
+        "{:?}",
+        state.preedit()
+    );
+    let texts: Vec<_> = state.candidates().into_iter().map(|c| c.text).collect();
+    assert_eq!(texts[0], "機関");
+    assert_eq!(texts.len(), 3);
+}
+
+#[test]
+fn learning_changes_ranking_and_persists() {
+    let f = fixture("learn", "");
+    let state = State::new(f.engine.clone());
+    // Dictionary order is 川 皮 革 河: pick the third.
+    assert_eq!(convert(&state, "その", "K a w a SPC SPC SPC"), "革");
+    // Next time the same context brings 革 first.
+    assert_eq!(convert(&state, "その", "K a w a SPC"), "革");
+    f.engine.save();
+    assert!(f.dir.join("dll/user.ngram").exists());
+}
+
+#[test]
+fn learning_off_does_not_learn() {
+    let f = fixture("nolearn", "");
+    let state = State::new(f.engine.clone());
+    state.set_learning(false);
+    state.set_surrounding(Some(("その".into(), String::new())));
+    state.process_keys("K a w a SPC SPC SPC RET");
+    assert_eq!(state.take_output().as_deref(), Some("革"));
+    assert_eq!(f.engine.model_stats().1, 0);
+}

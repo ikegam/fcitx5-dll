@@ -1,0 +1,1 @@
+type=file,file=@CMAKE_CURRENT_BINARY_DIR@/dll/test.dict,mode=readonly,encoding=UTF-8

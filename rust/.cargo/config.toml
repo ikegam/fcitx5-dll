@@ -1,0 +1,3 @@
+[env]
+# libskk is not thread-safe; fcitx5 runs it on one thread too.
+RUST_TEST_THREADS = "1"
