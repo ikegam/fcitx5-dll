@@ -474,8 +474,7 @@ impl LanguageModel {
     ///
     /// For each character of `text`, its score with a history reaching
     /// into `left` is compared with its score using only the characters of
-    /// `text` before it. Backing off from histories that reach into `left`
-    /// costs nothing, so when no n-gram crosses the boundary the result is
+    /// `text` before it. When no n-gram crosses the boundary the result is
     /// exactly 0, whatever the lengths of `left` and `text`. Only text
     /// after the last line break of `left` is used.
     pub fn association(&self, left: &str, text: &str) -> f64 {
@@ -497,6 +496,10 @@ impl LanguageModel {
             let mut hist: Vec<char> = left[left.len() - from_left..].to_vec();
             hist.extend_from_slice(own);
             // Only histories that include a character of `left` count.
+            // Backing off to a shorter one is charged as usual once a match
+            // is found (a match on more context is stronger evidence), but
+            // not when none is: then there is no evidence either way.
+            let mut penalty = 0.0;
             for skip in 0..from_left {
                 let h: String = hist[skip..].iter().collect();
                 let mut gram = h.clone();
@@ -504,9 +507,10 @@ impl LanguageModel {
                 let gc = self.count(&gram);
                 if gc > 0.0 {
                     let hc = self.count(&h).max(gc);
-                    gain += (gc / hc).ln() - self.char_score(own, c);
+                    gain += penalty + (gc / hc).ln() - self.char_score(own, c);
                     break;
                 }
+                penalty += BACKOFF.ln();
             }
         }
         gain
