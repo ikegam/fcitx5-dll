@@ -135,6 +135,10 @@ pub struct Engine {
     lm: RefCell<LanguageModel>,
     words: Option<WordCosts>,
     user_dirty: Cell<bool>,
+    /// What the user typed lately, across all input contexts (and so
+    /// across applications): committed text and direct input, minus what
+    /// was erased with BackSpace. Kept in memory only.
+    recent: RefCell<String>,
     /// A context that holds the dictionaries, used to save them.
     saver: RefCell<Option<GObj<SkkContext>>>,
 }
@@ -179,6 +183,7 @@ impl Engine {
             lm: RefCell::new(lm),
             words,
             user_dirty: Cell::new(false),
+            recent: RefCell::new(String::new()),
             saver: RefCell::new(None),
         });
         engine.reload_dictionaries();
@@ -265,6 +270,38 @@ impl Engine {
         self.user_dirty.set(true);
     }
 
+    /// Add typed text to the recent history.
+    pub fn remember(&self, text: &str) {
+        let mut recent = self.recent.borrow_mut();
+        recent.push_str(text);
+        let n = recent.chars().count();
+        if n > RECENT_CHARS {
+            let (i, _) = recent.char_indices().nth(n - RECENT_CHARS).unwrap();
+            recent.drain(..i);
+        }
+    }
+
+    /// Mark a break in the history (focus moved): the text before it is no
+    /// longer the immediate context, but still counts for the cache.
+    fn break_recent(&self) {
+        if !self.recent.borrow().ends_with('\n') && !self.recent.borrow().is_empty() {
+            self.remember("\n");
+        }
+    }
+
+    /// The application deleted a character before the cursor.
+    fn forget_last(&self) {
+        let mut recent = self.recent.borrow_mut();
+        if !recent.ends_with('\n') {
+            recent.pop();
+        }
+    }
+
+    /// The recent history (for the cache model and as context).
+    pub fn recent(&self) -> String {
+        self.recent.borrow().clone()
+    }
+
     pub fn model_stats(&self) -> (usize, usize) {
         let lm = self.lm.borrow();
         (lm.base.len(), lm.user.len())
@@ -346,7 +383,8 @@ const AUTO_START_HENKAN_KEYWORDS: &[&str] = &[
 
 /// How much committed text a state remembers as context when the
 /// application does not report surrounding text.
-const HISTORY_CHARS: usize = 32;
+/// Characters of recent typing kept across applications.
+pub const RECENT_CHARS: usize = 1000;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Preedit {
@@ -367,8 +405,6 @@ pub struct Candidate {
 pub struct State {
     engine: Rc<Engine>,
     ctx: GObj<SkkContext>,
-    /// Text committed recently through this state.
-    history: RefCell<String>,
     /// (before cursor, after cursor) as last reported by the application.
     surrounding: RefCell<Option<(String, String)>>,
     learning: Cell<bool>,
@@ -400,7 +436,6 @@ impl State {
         let state = Box::new(Self {
             engine,
             ctx,
-            history: RefCell::new(String::new()),
             surrounding: RefCell::new(None),
             learning: Cell::new(true),
             pending: RefCell::new(None),
@@ -466,14 +501,14 @@ impl State {
     /// stayed, so it is learned now.
     pub fn clear_context(&self) {
         self.settle_pending();
-        self.history.borrow_mut().clear();
+        self.engine.break_recent();
         *self.surrounding.borrow_mut() = None;
     }
 
     fn left_context(&self) -> String {
         match self.surrounding.borrow().as_ref() {
             Some((before, _)) => before.clone(),
-            None => self.history.borrow().clone(),
+            None => self.engine.recent(),
         }
     }
 
@@ -493,12 +528,35 @@ impl State {
                 return false;
             };
             let consumed = skk_context_process_key_event(self.ctx.as_ptr(), key.as_ptr()) != 0;
-            if !consumed && matches!(keysym, KEY_BACKSPACE | KEY_DELETE) {
-                // The application deletes text: the last commit may be
-                // what goes.
-                self.pending.borrow_mut().take();
+            if !consumed && modifiers & (RELEASE_MASK | CONTROL_MASK | ALT_MASK) == 0 {
+                self.typed_through(keysym);
             }
             consumed
+        }
+    }
+
+    /// A key libskk let through to the application (direct input).
+    fn typed_through(&self, keysym: u32) {
+        if matches!(keysym, KEY_BACKSPACE | KEY_DELETE) {
+            // The application deletes text: the last commit may be what
+            // goes.
+            self.pending.borrow_mut().take();
+            if keysym == KEY_BACKSPACE && self.learning.get() {
+                self.engine.forget_last();
+            }
+            return;
+        }
+        if !self.learning.get() {
+            return;
+        }
+        let c = match keysym {
+            0x20..=0x7e => char::from_u32(keysym),
+            0x100_0000..=0x110_ffff => char::from_u32(keysym - 0x100_0000),
+            KEY_RETURN => Some('\n'),
+            _ => None,
+        };
+        if let Some(c) = c {
+            self.engine.remember(c.encode_utf8(&mut [0; 4]));
         }
     }
 
@@ -532,12 +590,8 @@ impl State {
         if self.learning.get() && self.engine.config().learn {
             *self.pending.borrow_mut() = Some((self.left_context(), out.clone()));
         }
-        let mut history = self.history.borrow_mut();
-        history.push_str(&out);
-        let n = history.chars().count();
-        if n > HISTORY_CHARS {
-            let (i, _) = history.char_indices().nth(n - HISTORY_CHARS).unwrap();
-            history.drain(..i);
+        if self.learning.get() {
+            self.engine.remember(&out);
         }
         // The application will report the new text on the next key; until
         // then keep our copy in step.
@@ -677,6 +731,7 @@ impl State {
             };
             let left = self.left_context();
             let right = self.right_context();
+            let recent = self.engine.recent();
             // The midasi is the reading, with the okuri's consonant at the
             // end for okuri-ari entries (かわk).
             let midasi = cstr_lossy(skk_candidate_get_midasi(items[0]));
@@ -699,6 +754,7 @@ impl State {
                 okuri: &okuri,
                 right: &right,
                 reading: &reading,
+                recent: &recent,
             };
             let opts = self.engine.config().rank;
             let scores = rank::scores(
@@ -741,6 +797,10 @@ impl State {
 }
 
 const KEY_BACKSPACE: u32 = 0xff08;
+const KEY_RETURN: u32 = 0xff0d;
+const CONTROL_MASK: u32 = 1 << 2;
+const ALT_MASK: u32 = 1 << 3;
+const RELEASE_MASK: u32 = 1 << 30;
 const KEY_DELETE: u32 = 0xffff;
 
 fn is_kana(c: char) -> bool {

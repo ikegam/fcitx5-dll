@@ -27,6 +27,13 @@ pub struct RankOptions {
     /// Cost assumed for a candidate missing from the word table: a word
     /// Mozc does not know is probably rare.
     pub missing_word_cost: f64,
+    /// Weight of the cache model. A candidate the user typed recently is
+    /// lifted to the best frequency among the candidates and gets
+    /// `cache_weight * ln(1 + times seen)` on top.
+    pub cache_weight: f64,
+    /// Shortest candidate (okurigana included, in characters) the cache
+    /// counts: a lone kanji turns up inside too many other words.
+    pub cache_min_chars: usize,
 }
 
 impl Default for RankOptions {
@@ -39,6 +46,8 @@ impl Default for RankOptions {
             frequency_discount: 0.75,
             word_scale: DEFAULT_SCALE,
             missing_word_cost: 8000.0,
+            cache_weight: 1.0,
+            cache_min_chars: 2,
         }
     }
 }
@@ -55,6 +64,9 @@ pub struct Context<'a> {
     /// Reading of the word being converted, okurigana included
     /// (`かわく`), for looking candidates up in the word table.
     pub reading: &'a str,
+    /// What the user typed lately, across applications (several hundred
+    /// characters), for the cache model.
+    pub recent: &'a str,
 }
 
 fn tail(s: &str, n: usize) -> &str {
@@ -73,32 +85,18 @@ fn head(s: &str, n: usize) -> &str {
     }
 }
 
-/// Returns the new order as indices into `candidates`: `result[0]` is the
-/// index of the candidate to show first. Ties keep dictionary order.
-///
-/// A candidate's score has three parts:
-///
-/// - evidence from the context: how much the text before the cursor raises
-///   the candidate, and the candidate raises the text after it
-///   ([`LanguageModel::association`]). Exactly 0 when no n-gram crosses the
-///   boundary, so a context that says nothing changes nothing;
-/// - the candidate's own frequency, weighted by `1 - frequency_discount`:
-///   from the Mozc word table when there is one, else from the base
-///   character model, and not at all with neither (learned counts alone
-///   are too sparse to say how common a word is);
-/// - the dictionary order (which carries the user dictionary's recency).
-///
 /// One candidate's score, by part.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Score {
     pub evidence: f64,
     pub frequency: f64,
+    pub cache: f64,
     pub prior: f64,
 }
 
 impl Score {
     pub fn total(&self) -> f64 {
-        self.evidence + self.frequency + self.prior
+        self.evidence + self.frequency + self.cache + self.prior
     }
 }
 
@@ -112,32 +110,63 @@ pub fn scores(
     opts: &RankOptions,
 ) -> Option<Vec<Score>> {
     let left = tail(ctx.left, opts.max_left);
-    if candidates.len() < 2 || (left.is_empty() && !opts.without_context) {
+    let seen = |cand: &String| {
+        let word = format!("{cand}{}", ctx.okuri);
+        if word.chars().count() < opts.cache_min_chars || ctx.recent.is_empty() {
+            0
+        } else {
+            ctx.recent.matches(word.as_str()).count()
+        }
+    };
+    let cached: Vec<usize> = candidates.iter().map(seen).collect();
+    if candidates.len() < 2
+        || (left.is_empty() && !opts.without_context && cached.iter().all(|&n| n == 0))
+    {
         return None;
     }
     let right = head(ctx.right, opts.max_right);
     let weight = 1.0 - opts.frequency_discount;
     let words = words.filter(|w| !w.is_empty());
+    let frequency = |word: &str| -> f64 {
+        weight
+            * match words {
+                Some(w) => {
+                    let cost = w
+                        .cost(ctx.reading, word)
+                        .map_or(opts.missing_word_cost, f64::from);
+                    -cost / opts.word_scale
+                }
+                None if !lm.base.is_empty() => lm.score("", word),
+                None => 0.0,
+            }
+    };
+    let words_with_okuri: Vec<String> = candidates
+        .iter()
+        .map(|c| format!("{c}{}", ctx.okuri))
+        .collect();
+    let frequencies: Vec<f64> = words_with_okuri.iter().map(|w| frequency(w)).collect();
+    let top = frequencies
+        .iter()
+        .copied()
+        .fold(f64::NEG_INFINITY, f64::max);
     Some(
-        candidates
+        words_with_okuri
             .iter()
             .enumerate()
-            .map(|(i, cand)| {
-                let word = format!("{cand}{}", ctx.okuri);
-                let evidence = lm.association(left, &word) + lm.association(&word, right);
-                let frequency = match words {
-                    Some(w) => {
-                        let cost = w
-                            .cost(ctx.reading, &word)
-                            .map_or(opts.missing_word_cost, f64::from);
-                        -cost / opts.word_scale
-                    }
-                    None if !lm.base.is_empty() => lm.score("", &word),
-                    None => 0.0,
+            .map(|(i, word)| {
+                let evidence = lm.association(left, word) + lm.association(word, right);
+                // A word the user typed lately is theirs, however rare it is
+                // in general: it loses nothing on frequency, and gains a
+                // little for each time it was seen.
+                let cache = if cached[i] > 0 {
+                    (top - frequencies[i]) + opts.cache_weight * (1.0 + cached[i] as f64).ln()
+                } else {
+                    0.0
                 };
                 Score {
                     evidence,
-                    frequency: weight * frequency,
+                    frequency: frequencies[i],
+                    cache,
                     prior: -opts.prior_weight * ((1 + i) as f64).ln(),
                 }
             })
@@ -145,6 +174,23 @@ pub fn scores(
     )
 }
 
+/// Returns the new order as indices into `candidates`: `result[0]` is the
+/// index of the candidate to show first. Ties keep dictionary order.
+///
+/// A candidate's score has four parts:
+///
+/// - evidence from the context: how much the text before the cursor raises
+///   the candidate, and the candidate raises the text after it
+///   ([`LanguageModel::association`]). Exactly 0 when no n-gram crosses the
+///   boundary, so a context that says nothing changes nothing;
+/// - the candidate's own frequency, weighted by `1 - frequency_discount`:
+///   from the Mozc word table when there is one, else from the base
+///   character model, and not at all with neither (learned counts alone
+///   are too sparse to say how common a word is);
+/// - the cache: whether the user typed the candidate lately, in any
+///   application (a word just used is likely to come again). Such a word
+///   also loses nothing on general frequency;
+/// - the dictionary order (which carries the user dictionary's recency).
 pub fn rank(
     lm: &LanguageModel,
     words: Option<&WordCosts>,

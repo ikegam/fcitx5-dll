@@ -130,9 +130,69 @@ fn history_is_used_without_surrounding_text() {
     assert_eq!(state.take_output().as_deref(), Some("研究"));
     state.process_keys("K i k a n SPC RET");
     assert_eq!(state.take_output().as_deref(), Some("機関"));
+    // Focus moves: 研究 is no longer the immediate context, but 機関 was
+    // just typed, so the cache keeps it first.
     state.clear_context();
     state.process_keys("K i k a n SPC RET");
-    assert_eq!(state.take_output().as_deref(), Some("期間"));
+    assert_eq!(state.take_output().as_deref(), Some("機関"));
+}
+
+/// Another application: a fresh state on the same engine, no context.
+fn elsewhere(f: &Fixture) -> String {
+    let other = State::new(f.engine.clone());
+    other.set_surrounding(Some((String::new(), String::new())));
+    // Looking must not add to the history itself.
+    other.set_learning(false);
+    other.process_keys("K i k a n SPC RET");
+    other.take_output().unwrap_or_default()
+}
+
+#[test]
+fn recent_words_come_first_in_other_applications() {
+    let f = fixture("cache", CORPUS);
+    assert_eq!(elsewhere(&f), "期間");
+    let state = State::new(f.engine.clone());
+    assert_eq!(pick(&state, "呼吸", "K i k a n SPC", "器官"), "器官");
+    assert_eq!(elsewhere(&f), "器官");
+}
+
+#[test]
+fn erased_words_do_not_count_as_recent() {
+    let f = fixture("cache-erase", CORPUS);
+    let state = State::new(f.engine.clone());
+    assert_eq!(pick(&state, "呼吸", "K i k a n SPC", "器官"), "器官");
+    state.process_key(0xff08, 0);
+    state.process_key(0xff08, 0);
+    assert_eq!(elsewhere(&f), "期間");
+}
+
+#[test]
+fn private_fields_are_not_remembered() {
+    let f = fixture("cache-private", CORPUS);
+    let state = State::new(f.engine.clone());
+    state.set_learning(false);
+    assert_eq!(pick(&state, "呼吸", "K i k a n SPC", "器官"), "器官");
+    for c in "器官".chars() {
+        state.process_key(0x100_0000 + c as u32, 0);
+    }
+    assert_eq!(elsewhere(&f), "期間");
+}
+
+#[test]
+fn direct_input_counts_as_recent() {
+    let f = fixture("cache-direct", CORPUS);
+    let state = State::new(f.engine.clone());
+    // Unicode keysyms that libskk lets through, as from direct input.
+    state.process_keys("l");
+    for c in "器官".chars() {
+        state.process_key(0x100_0000 + c as u32, 0);
+    }
+    assert!(
+        f.engine.recent().ends_with("器官"),
+        "{:?}",
+        f.engine.recent()
+    );
+    assert_eq!(elsewhere(&f), "器官");
 }
 
 #[test]
