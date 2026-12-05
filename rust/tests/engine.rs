@@ -381,3 +381,20 @@ fn taking_the_first_proposal_is_not_learned() {
     assert_eq!(convert(&state, "合成川と", "K a w a SPC"), "川");
     assert_eq!(f.engine.model_stats().1, 0);
 }
+
+#[test]
+fn saves_are_batched() {
+    // fcitx5 asks to save often; within the interval nothing is written,
+    // and what did not change is never written.
+    let f = fixture("batched", "期間。期間中。この期間。期間限定。期間の延長。");
+    let state = State::new(f.engine.clone());
+    let choices = f.dir.join("dll/choices.txt");
+    let weights = f.dir.join("dll/weights.txt");
+    f.engine.save();
+    assert!(!weights.exists(), "nothing learned, nothing written");
+    assert_eq!(pick(&state, "", "K i k a n SPC", "器官"), "器官");
+    f.engine.save_soon();
+    assert!(!choices.exists(), "a save right after the last one waits");
+    f.engine.save();
+    assert!(choices.exists() && weights.exists());
+}

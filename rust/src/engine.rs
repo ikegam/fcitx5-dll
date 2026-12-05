@@ -136,6 +136,11 @@ pub struct Engine {
     rule: RefCell<Option<GObj<SkkRule>>>,
     lm: RefCell<LanguageModel>,
     words: Option<WordCosts>,
+    /// The SKK user dictionaries changed since the last save.
+    dicts_dirty: Cell<bool>,
+    /// The weights or the record changed since the last save.
+    weights_dirty: Cell<bool>,
+    last_save: Cell<Option<std::time::Instant>>,
     /// Score weights learned from corrections (weights.txt).
     weights: Cell<rank::Weights>,
     /// Conversions committed, those where DLL's first was right, and extra
@@ -223,6 +228,9 @@ impl Engine {
             starts,
             links,
             user_dirty: Cell::new(false),
+            dicts_dirty: Cell::new(false),
+            weights_dirty: Cell::new(false),
+            last_save: Cell::new(None),
             trace: std::env::var_os("DLL_TRACE").is_some(),
             choices: RefCell::new(load_choices(&choices_file)),
             choices_dirty: Cell::new(false),
@@ -325,6 +333,7 @@ impl Engine {
     /// A conversion was committed with the candidate shown at `index`:
     /// keep the record, and if DLL lost, learn from it.
     fn score_pick(&self, index: usize, shown: &[rank::Score]) {
+        self.weights_dirty.set(true);
         let [n, first, extra] = self.record.get();
         self.record.set([n + 1, first + u64::from(index == 0), extra + index as u64]);
         if index > 0 && index < shown.len() {
@@ -380,6 +389,7 @@ impl Engine {
 
     /// Take a candidate back out of the writable (user) dictionaries.
     fn forget_choice(&self, midasi: &str, okuri: bool, text: &str) {
+        self.dicts_dirty.set(true);
         let midasi = cstring(midasi);
         for dict in self.dicts.borrow().iter() {
             unsafe {
@@ -417,14 +427,31 @@ impl Engine {
         self.rule.borrow().is_some()
     }
 
-    /// Write the learned model and the SKK user dictionaries.
+    /// Save if the last save was a while ago. fcitx5 asks often (several
+    /// times at once on some events); learning is kept in memory and
+    /// written in batches to spare the disk. Exit and a dictionary reload
+    /// still save at once ([`Engine::save`]).
+    pub fn save_soon(&self) {
+        if self.last_save.get().is_some_and(|t| t.elapsed() < SAVE_INTERVAL) {
+            return;
+        }
+        self.save();
+    }
+
+    /// Write what changed since the last save: the learned model, choices,
+    /// weights and the SKK user dictionaries. Nothing that did not change
+    /// is written.
     pub fn save(&self) {
-        if let Some(saver) = self.saver.borrow().as_ref() {
-            let mut err = ptr::null_mut();
-            unsafe {
-                skk_context_save_dictionaries(saver.as_ptr(), &mut err);
-                if let Some(e) = take_error(err) {
-                    log(&format!("failed to save dictionaries: {e}"));
+        self.last_save.set(Some(std::time::Instant::now()));
+        if self.dicts_dirty.replace(false) {
+            if let Some(saver) = self.saver.borrow().as_ref() {
+                let mut err = ptr::null_mut();
+                unsafe {
+                    skk_context_save_dictionaries(saver.as_ptr(), &mut err);
+                    if let Some(e) = take_error(err) {
+                        log(&format!("failed to save dictionaries: {e}"));
+                        self.dicts_dirty.set(true);
+                    }
                 }
             }
         }
@@ -442,13 +469,14 @@ impl Engine {
         }
         let w = self.weights.get();
         let [n, first, extra] = self.record.get();
-        if n > 0 {
+        if self.weights_dirty.replace(false) {
             let text = format!(
                 "evidence {}\nlink {}\nfrequency {}\nprior {}\nconversions {n}\nfirst {first}\nextra {extra}\n",
                 w.evidence, w.link, w.frequency, w.prior
             );
             if let Err(e) = std::fs::write(self.paths.user_model.with_file_name("weights.txt"), text) {
                 log(&format!("failed to save weights: {e}"));
+                self.weights_dirty.set(true);
             }
         }
         if self.user_dirty.get() {
@@ -611,6 +639,9 @@ const AUTO_START_HENKAN_KEYWORDS: &[&str] = &[
     "を", "、", "。", "．", "，", "？", "」", "！", "；", "：", ")", ";", ":", "）", "”", "】",
     "』", "》", "〉", "｝", "］", "〕", "}", "]", "?", ".", ",", "!",
 ];
+
+/// Least time between saves fcitx5 asks for ([`Engine::save_soon`]).
+const SAVE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(600);
 
 /// How much committed text a state remembers as context when the
 /// application does not report surrounding text.
@@ -855,6 +886,9 @@ impl State {
             return None;
         }
         self.settle_pending();
+        // libskk records conversions (and registered words) in the user
+        // dictionary as they are committed.
+        self.engine.dicts_dirty.set(true);
         // Which candidate this was: the longest one the output starts with
         // (the output adds the okurigana).
         let list = self.last_list.borrow_mut().take();

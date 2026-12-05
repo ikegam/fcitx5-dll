@@ -118,7 +118,7 @@ pub unsafe extern "C" fn dll_engine_has_rule(e: *mut DllEngine) -> bool {
 
 #[no_mangle]
 pub unsafe extern "C" fn dll_engine_save(e: *mut DllEngine) {
-    (*e).0.save();
+    (*e).0.save_soon();
 }
 
 #[no_mangle]
