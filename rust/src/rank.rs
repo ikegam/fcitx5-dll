@@ -1,5 +1,6 @@
 //! Reorder SKK candidates by how well each one fits the surrounding text.
 
+use crate::starts::WordStarts;
 use crate::ngram::LanguageModel;
 use crate::words::{WordCosts, DEFAULT_SCALE};
 
@@ -72,6 +73,8 @@ pub struct Context<'a> {
     /// The candidates in the system dictionaries' order (empty: use the
     /// list's own order).
     pub system: &'a [String],
+    /// Where verbs start, for candidates with okurigana.
+    pub starts: Option<&'a WordStarts>,
 }
 
 fn tail(s: &str, n: usize) -> &str {
@@ -102,7 +105,54 @@ pub struct Score {
 
 impl Score {
     pub fn total(&self) -> f64 {
-        self.evidence + self.frequency + self.cache + self.chosen + self.prior
+        self.weighted(&Weights::default())
+    }
+
+    pub fn weighted(&self, w: &Weights) -> f64 {
+        w.evidence * self.evidence + w.frequency * self.frequency + self.cache + self.chosen + w.prior * self.prior
+    }
+}
+
+/// How much each part of the score counts, learned from the user's
+/// corrections: every time they press space past DLL's proposal, DLL lost,
+/// and that tells which way to move.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Weights {
+    pub evidence: f64,
+    pub frequency: f64,
+    pub prior: f64,
+}
+
+impl Default for Weights {
+    fn default() -> Self {
+        Self {
+            evidence: 1.0,
+            frequency: 1.0,
+            prior: 1.0,
+        }
+    }
+}
+
+impl Weights {
+    const RATE: f64 = 0.02;
+    const MIN: f64 = 0.25;
+    const MAX: f64 = 4.0;
+
+    /// The user picked `picked` over the candidates shown above it: a
+    /// perceptron step toward weights that would have put it first. Small
+    /// and bounded, so one odd pick cannot upset the ranking.
+    pub fn learn(&mut self, picked: &Score, above: &[Score]) {
+        for s in above {
+            if picked.weighted(self) > s.weighted(self) {
+                continue;
+            }
+            self.evidence += Self::RATE * (picked.evidence - s.evidence);
+            self.frequency += Self::RATE * (picked.frequency - s.frequency);
+            self.prior += Self::RATE * (picked.prior - s.prior);
+        }
+        for w in [&mut self.evidence, &mut self.frequency, &mut self.prior] {
+            *w = w.clamp(Self::MIN, Self::MAX);
+        }
     }
 }
 
@@ -191,7 +241,16 @@ pub fn scores(
             .iter()
             .enumerate()
             .map(|(i, word)| {
-                let evidence = lm.association(left, word) + lm.association(word, right);
+                // A verb or adjective is judged by where verbs start after
+                // the left context, when the table knows it: SKK marks where
+                // it starts, and every character sequence would take 池を充
+                // from 電池を充電 for 電池を充てる.
+                let start = ctx
+                    .starts
+                    .zip(ctx.okuri.chars().next())
+                    .and_then(|(t, k)| t.evidence(left, &crate::starts::base_keys(&candidates[i], k)));
+                let evidence = start.unwrap_or_else(|| lm.association(left, word))
+                    + lm.association(word, right);
                 // A word the user typed lately is theirs, however rare it is
                 // in general: it loses nothing on frequency, and gains a
                 // little for each time it was seen.
@@ -265,6 +324,24 @@ pub fn rank(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lost_conversion_moves_the_weights_toward_the_pick() {
+        let proposed = Score { evidence: 2.0, frequency: -1.0, cache: 0.0, chosen: 0.0, prior: 0.0 };
+        let picked = Score { evidence: 0.5, frequency: -0.5, cache: 0.0, chosen: 0.0, prior: -0.7 };
+        let mut w = Weights::default();
+        w.learn(&picked, &[proposed]);
+        assert!(w.evidence < 1.0 && w.frequency > 1.0 && w.prior < 1.0, "{w:?}");
+        // Already ahead: nothing to learn.
+        let before = w;
+        w.learn(&proposed, &[picked]);
+        assert_eq!(w, before);
+        // Bounded however often it happens.
+        for _ in 0..10_000 {
+            w.learn(&picked, &[proposed]);
+        }
+        assert!(w.evidence >= 0.25 && w.frequency <= 4.0, "{w:?}");
+    }
     use crate::ngram::NgramCounts;
 
     fn lm(text: &str) -> LanguageModel {

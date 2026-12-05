@@ -13,6 +13,7 @@ use crate::dictlist::{self, DictSpec, PathEnv};
 use crate::ffi::*;
 use crate::ngram::{LanguageModel, NgramCounts, DEFAULT_ORDER};
 use crate::rank::{self, RankOptions};
+use crate::starts::WordStarts;
 use crate::words::WordCosts;
 use std::cell::{Cell, RefCell};
 use std::ffi::{c_char, c_int, c_uint, CStr, CString};
@@ -134,6 +135,13 @@ pub struct Engine {
     rule: RefCell<Option<GObj<SkkRule>>>,
     lm: RefCell<LanguageModel>,
     words: Option<WordCosts>,
+    /// Score weights learned from corrections (weights.txt).
+    weights: Cell<rank::Weights>,
+    /// Conversions committed, those where DLL's first was right, and extra
+    /// space presses (how far down the pick was), as kept in weights.txt.
+    record: Cell<[u64; 3]>,
+    /// Where verbs start (starts.bin next to the word table).
+    starts: Option<WordStarts>,
     user_dirty: Cell<bool>,
     /// Candidates the user picked over DLL's proposal, by midasi, most
     /// recent first (saved as `choices.txt` next to the learned model).
@@ -176,19 +184,32 @@ impl Engine {
             NgramCounts::new(base.order())
         };
         let lm = LanguageModel::new(base, user, config.user_weight);
-        let words = paths.word_models.iter().find(|p| p.exists()).and_then(|p| {
+        let words_path = paths.word_models.iter().find(|p| p.exists());
+        let words = words_path.and_then(|p| {
             WordCosts::load(p)
                 .map_err(|e| log(&format!("failed to load {}: {e}", p.display())))
                 .ok()
         });
+        let starts = words_path
+            .map(|p| p.with_file_name("starts.bin"))
+            .filter(|p| p.exists())
+            .and_then(|p| {
+                WordStarts::load(&p)
+                    .map_err(|e| log(&format!("failed to load {}: {e}", p.display())))
+                    .ok()
+            });
         let choices_file = paths.user_model.with_file_name("choices.txt");
+        let (weights, record) = load_weights(&paths.user_model.with_file_name("weights.txt"));
         let engine = Rc::new(Self {
+            weights: Cell::new(weights),
+            record: Cell::new(record),
             paths,
             config: RefCell::new(config),
             dicts: RefCell::new(Vec::new()),
             rule: RefCell::new(None),
             lm: RefCell::new(lm),
             words,
+            starts,
             user_dirty: Cell::new(false),
             trace: std::env::var_os("DLL_TRACE").is_some(),
             choices: RefCell::new(load_choices(&choices_file)),
@@ -289,6 +310,27 @@ impl Engine {
         out
     }
 
+    /// A conversion was committed with the candidate shown at `index`:
+    /// keep the record, and if DLL lost, learn from it.
+    fn score_pick(&self, index: usize, shown: &[rank::Score]) {
+        let [n, first, extra] = self.record.get();
+        self.record.set([n + 1, first + u64::from(index == 0), extra + index as u64]);
+        if index > 0 && index < shown.len() {
+            let mut w = self.weights.get();
+            w.learn(&shown[index], &shown[..index]);
+            self.weights.set(w);
+        }
+    }
+
+    /// How DLL has done: conversions, first-candidate hits, extra presses.
+    pub fn record(&self) -> [u64; 3] {
+        self.record.get()
+    }
+
+    pub fn weights(&self) -> rank::Weights {
+        self.weights.get()
+    }
+
     /// The user picked `text` for `midasi` over DLL's proposal.
     fn choose(&self, midasi: &str, text: &str) {
         let mut choices = self.choices.borrow_mut();
@@ -384,6 +426,17 @@ impl Engine {
             match std::fs::write(self.choices_path(), text) {
                 Ok(()) => self.choices_dirty.set(false),
                 Err(e) => log(&format!("failed to save choices: {e}")),
+            }
+        }
+        let w = self.weights.get();
+        let [n, first, extra] = self.record.get();
+        if n > 0 {
+            let text = format!(
+                "evidence {}\nfrequency {}\nprior {}\nconversions {n}\nfirst {first}\nextra {extra}\n",
+                w.evidence, w.frequency, w.prior
+            );
+            if let Err(e) = std::fs::write(self.paths.user_model.with_file_name("weights.txt"), text) {
+                log(&format!("failed to save weights: {e}"));
             }
         }
         if self.user_dirty.get() {
@@ -504,6 +557,26 @@ fn load_rule(name: &str) -> Option<GObj<SkkRule>> {
     }
 }
 
+/// Weights and the record of how DLL has done, from weights.txt.
+fn load_weights(path: &std::path::Path) -> (rank::Weights, [u64; 3]) {
+    let mut w = rank::Weights::default();
+    let mut record = [0; 3];
+    for line in std::fs::read_to_string(path).unwrap_or_default().lines() {
+        let Some((k, v)) = line.split_once(' ') else { continue };
+        let (f, n) = (v.parse::<f64>().ok(), v.parse::<u64>().ok());
+        match (k, f, n) {
+            ("evidence", Some(f), _) => w.evidence = f,
+            ("frequency", Some(f), _) => w.frequency = f,
+            ("prior", Some(f), _) => w.prior = f,
+            ("conversions", _, Some(n)) => record[0] = n,
+            ("first", _, Some(n)) => record[1] = n,
+            ("extra", _, Some(n)) => record[2] = n,
+            _ => {}
+        }
+    }
+    (w, record)
+}
+
 fn load_choices(path: &std::path::Path) -> std::collections::HashMap<String, Vec<String>> {
     std::fs::read_to_string(path)
         .unwrap_or_default()
@@ -565,6 +638,8 @@ pub struct State {
     last_pick: RefCell<Option<(String, bool, String, String)>>,
     /// Scores of the last reordering, in dictionary order (for debugging).
     last_scores: RefCell<Vec<(String, rank::Score)>>,
+    /// The candidates last shown, in order (scored or not).
+    last_shown: RefCell<Vec<String>>,
 }
 
 impl State {
@@ -593,6 +668,7 @@ impl State {
             last_list: RefCell::new(None),
             last_pick: RefCell::new(None),
             last_scores: RefCell::new(Vec::new()),
+            last_shown: RefCell::new(Vec::new()),
         });
         unsafe {
             let cb: unsafe extern "C" fn(*mut SkkCandidateList, gpointer) = on_populated;
@@ -783,8 +859,11 @@ impl State {
         // conversion is learned when the user picked something else.
         let proposal_taken = matches!(picked, Some((0, _)));
         if let Some((i, (midasi, _, text, _))) = &picked {
-            if *i > 0 && self.learning.get() {
-                self.engine.choose(midasi, text);
+            if self.learning.get() {
+                self.engine.score_pick(*i, &self.shown_scores());
+                if *i > 0 {
+                    self.engine.choose(midasi, text);
+                }
             }
         }
         if self.engine.trace {
@@ -819,6 +898,16 @@ impl State {
 
     /// How the last candidate list was scored, in dictionary order. Empty
     /// when it was left alone.
+    /// The scores of the candidates last shown, in the order shown.
+    fn shown_scores(&self) -> Vec<rank::Score> {
+        let scores = self.last_scores.borrow();
+        self.last_shown
+            .borrow()
+            .iter()
+            .filter_map(|t| scores.iter().find(|(s, _)| s == t).map(|(_, sc)| *sc))
+            .collect()
+    }
+
     pub fn last_scores(&self) -> Vec<(String, rank::Score)> {
         self.last_scores.borrow().clone()
     }
@@ -972,6 +1061,7 @@ impl State {
                 recent: &recent,
                 chosen: &chosen,
                 system: &system,
+                starts: self.engine.starts.as_ref(),
             };
             let opts = self.engine.config().rank;
             let scores = rank::scores(
@@ -983,8 +1073,10 @@ impl State {
             );
             let mut order: Vec<usize> = (0..texts.len()).collect();
             if let Some(scores) = &scores {
-                order.sort_by(|&a, &b| scores[b].total().total_cmp(&scores[a].total()));
+                let w = self.engine.weights.get();
+                order.sort_by(|&a, &b| scores[b].weighted(&w).total_cmp(&scores[a].weighted(&w)));
             }
+            *self.last_shown.borrow_mut() = order.iter().map(|&j| texts[j].clone()).collect();
             *self.last_scores.borrow_mut() = scores
                 .map(|s| texts.iter().cloned().zip(s).collect())
                 .unwrap_or_default();

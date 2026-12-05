@@ -315,6 +315,9 @@ fn the_users_own_pick_is_not_outvoted_by_general_frequency() {
     );
     assert_eq!(pick(&state, "", "K i k a n SPC", "器官"), "器官");
     assert_eq!(f.engine.choices_for("きかん"), vec!["器官".to_string()]);
+    // Two conversions, the first proposal right once, and the pick was
+    // the third candidate: two extra presses.
+    assert_eq!(f.engine.record(), [2, 1, 2]);
     f.engine.save();
     let again = Engine::new(
         Paths {
@@ -327,6 +330,8 @@ fn the_users_own_pick_is_not_outvoted_by_general_frequency() {
         Config::default(),
     );
     assert_eq!(again.choices_for("きかん"), vec!["器官".to_string()]);
+    assert_eq!(again.record(), [2, 1, 2], "the record is kept");
+    assert_eq!(again.weights(), f.engine.weights());
     let state = State::new(again.clone());
     state.set_learning(false);
     assert_eq!(convert(&state, "", "K i k a n SPC"), "器官");

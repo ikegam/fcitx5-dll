@@ -5,6 +5,7 @@
 //! cursor. `capi` exposes this to the fcitx5 addon written in C++.
 
 pub mod capi;
+pub mod starts;
 pub mod dictlist;
 pub mod engine;
 pub mod ffi;

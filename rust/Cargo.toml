@@ -19,6 +19,10 @@ lto = true
 [dependencies]
 serde_json = "1"
 ureq = "2"
+vibrato = { version = "0.5.3", optional = true }
+
+[features]
+train = ["dep:vibrato"]
 
 [[bin]]
 name = "dll-corpus"
@@ -27,3 +31,8 @@ path = "src/bin/dll-corpus.rs"
 [[bin]]
 name = "dll-words"
 path = "src/bin/dll-words.rs"
+
+[[bin]]
+name = "dll-starts"
+path = "src/bin/dll-starts.rs"
+required-features = ["train"]
