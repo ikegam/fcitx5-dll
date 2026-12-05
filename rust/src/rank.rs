@@ -1,5 +1,6 @@
 //! Reorder SKK candidates by how well each one fits the surrounding text.
 
+use crate::links::WordLinks;
 use crate::starts::WordStarts;
 use crate::ngram::LanguageModel;
 use crate::words::{WordCosts, DEFAULT_SCALE};
@@ -75,6 +76,8 @@ pub struct Context<'a> {
     pub system: &'a [String],
     /// Where verbs start, for candidates with okurigana.
     pub starts: Option<&'a WordStarts>,
+    /// Which word follows a word and a particle.
+    pub links: Option<&'a WordLinks>,
 }
 
 fn tail(s: &str, n: usize) -> &str {
@@ -97,6 +100,8 @@ fn head(s: &str, n: usize) -> &str {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Score {
     pub evidence: f64,
+    /// How well the candidate goes with the word before the particle.
+    pub link: f64,
     pub frequency: f64,
     pub cache: f64,
     pub chosen: f64,
@@ -109,7 +114,7 @@ impl Score {
     }
 
     pub fn weighted(&self, w: &Weights) -> f64 {
-        w.evidence * self.evidence + w.frequency * self.frequency + self.cache + self.chosen + w.prior * self.prior
+        w.evidence * self.evidence + w.link * self.link + w.frequency * self.frequency + self.cache + self.chosen + w.prior * self.prior
     }
 }
 
@@ -119,6 +124,7 @@ impl Score {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Weights {
     pub evidence: f64,
+    pub link: f64,
     pub frequency: f64,
     pub prior: f64,
 }
@@ -127,6 +133,7 @@ impl Default for Weights {
     fn default() -> Self {
         Self {
             evidence: 1.0,
+            link: 1.0,
             frequency: 1.0,
             prior: 1.0,
         }
@@ -147,10 +154,11 @@ impl Weights {
                 continue;
             }
             self.evidence += Self::RATE * (picked.evidence - s.evidence);
+            self.link += Self::RATE * (picked.link - s.link);
             self.frequency += Self::RATE * (picked.frequency - s.frequency);
             self.prior += Self::RATE * (picked.prior - s.prior);
         }
-        for w in [&mut self.evidence, &mut self.frequency, &mut self.prior] {
+        for w in [&mut self.evidence, &mut self.link, &mut self.frequency, &mut self.prior] {
             *w = w.clamp(Self::MIN, Self::MAX);
         }
     }
@@ -232,6 +240,7 @@ pub fn scores(
         .map(|c| format!("{c}{}", ctx.okuri))
         .collect();
     let frequencies: Vec<f64> = words_with_okuri.iter().map(|w| frequency(w)).collect();
+    let frame = ctx.links.and_then(|t| t.frame(left).map(|f| (t, f)));
     let top = frequencies
         .iter()
         .copied()
@@ -249,6 +258,15 @@ pub fn scores(
                     .starts
                     .zip(ctx.okuri.chars().next())
                     .and_then(|(t, k)| t.evidence(left, &crate::starts::base_keys(&candidates[i], k)));
+                // On top: how well the candidate goes with the word before
+                // the particle (法律を施行, 本が厚い), when that word is known.
+                let link = frame.map_or(0.0, |(t, f)| {
+                    let next = match ctx.okuri.chars().next() {
+                        Some(k) => crate::starts::base_keys(&candidates[i], k),
+                        None => vec![candidates[i].clone()],
+                    };
+                    t.evidence(f, &next)
+                });
                 let evidence = start.unwrap_or_else(|| lm.association(left, word))
                     + lm.association(word, right);
                 // A word the user typed lately is theirs, however rare it is
@@ -277,6 +295,7 @@ pub fn scores(
                 };
                 Score {
                     evidence,
+                    link,
                     frequency: frequencies[i],
                     cache,
                     chosen,
@@ -327,8 +346,8 @@ mod tests {
 
     #[test]
     fn a_lost_conversion_moves_the_weights_toward_the_pick() {
-        let proposed = Score { evidence: 2.0, frequency: -1.0, cache: 0.0, chosen: 0.0, prior: 0.0 };
-        let picked = Score { evidence: 0.5, frequency: -0.5, cache: 0.0, chosen: 0.0, prior: -0.7 };
+        let proposed = Score { evidence: 2.0, link: 0.0, frequency: -1.0, cache: 0.0, chosen: 0.0, prior: 0.0 };
+        let picked = Score { evidence: 0.5, link: 0.0, frequency: -0.5, cache: 0.0, chosen: 0.0, prior: -0.7 };
         let mut w = Weights::default();
         w.learn(&picked, &[proposed]);
         assert!(w.evidence < 1.0 && w.frequency > 1.0 && w.prior < 1.0, "{w:?}");

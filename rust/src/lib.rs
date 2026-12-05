@@ -8,6 +8,7 @@ pub mod capi;
 pub mod starts;
 pub mod dictlist;
 pub mod engine;
+pub mod links;
 pub mod ffi;
 pub mod ngram;
 pub mod rank;

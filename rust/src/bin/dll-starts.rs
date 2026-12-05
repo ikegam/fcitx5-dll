@@ -1,11 +1,13 @@
-//! Build DLL's table of word starts: which verb or adjective begins after
-//! a few characters, from text analysed with Vibrato (IPADIC). Only this
+//! Build DLL's table of verb starts (which verb or adjective begins after a
+//! few characters) and of word links (which word follows a word and a
+//! particle), from text analysed with Vibrato (IPADIC). Only this
 //! tool needs Vibrato; conversion reads the finished table.
 //!
 //! ```text
-//! dll-starts -d ipadic/system.dic -o starts.bin jawiki.txt
+//! dll-starts -d ipadic/system.dic -o starts.bin -l links.bin jawiki.txt
 //! ```
 
+use dll::links::{LinkCounter, MAX_WORD, PARTICLES};
 use dll::starts::{stem, verb_key, StartCounter};
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
@@ -13,39 +15,92 @@ use std::process::ExitCode;
 use std::sync::{mpsc, Arc, Mutex};
 use vibrato::{Dictionary, Tokenizer};
 
-fn count_line(worker: &mut vibrato::tokenizer::worker::Worker, line: &str, out: &mut StartCounter) {
+/// The key a verb or adjective is counted by, from its IPADIC feature
+/// (品詞,細分類1,細分類2,細分類3,活用型,活用形,原形,…).
+fn base_key(feature: &str) -> Option<String> {
+    let base = feature.split(',').nth(6)?;
+    let s = stem(base);
+    verb_key(s, base[s.len()..].chars().next())
+}
+
+fn is_verb(f: &str) -> bool {
+    f.starts_with("動詞,自立") || f.starts_with("形容詞,自立")
+}
+
+fn is_noun(f: &str) -> bool {
+    f.starts_with("名詞,") && !f.starts_with("名詞,数")
+}
+
+fn has_kanji(s: &str) -> bool {
+    s.chars().any(|c| !stem(c.encode_utf8(&mut [0; 4])).is_empty())
+}
+
+fn count_line(
+    worker: &mut vibrato::tokenizer::worker::Worker,
+    line: &str,
+    starts: &mut StartCounter,
+    links: &mut LinkCounter,
+) {
     worker.reset_sentence(line);
     worker.tokenize();
     let n = worker.num_tokens();
-    for i in 0..n {
-        let t = worker.token(i);
-        let f = t.feature();
-        if !(f.starts_with("動詞,自立") || f.starts_with("形容詞,自立")) {
+    let toks: Vec<(&str, &str, usize)> = (0..n)
+        .map(|i| {
+            let t = worker.token(i);
+            (t.surface(), t.feature(), t.range_byte().start)
+        })
+        .collect();
+    for (i, &(surface, f, at)) in toks.iter().enumerate() {
+        let next = if is_verb(f) {
+            let Some(v) = base_key(f) else { continue };
+            starts.add(&line[..at], &v);
+            v
+        } else if is_noun(f) && has_kanji(surface) {
+            surface.to_string()
+        } else {
+            continue;
+        };
+        if i == 0 {
             continue;
         }
-        // IPADIC: 品詞,細分類1,細分類2,細分類3,活用型,活用形,原形,…
-        let Some(base) = f.split(',').nth(6) else {
-            continue;
-        };
-        let s = stem(base);
-        let Some(v) = verb_key(s, base[s.len()..].chars().next()) else {
-            continue;
-        };
-        out.add(&line[..t.range_byte().start], &v);
+        let (p, pf, _) = toks[i - 1];
+        if pf.starts_with("助詞,") && PARTICLES.contains(&p) && !p.is_empty() {
+            // The noun before the particle: the whole compound and its
+            // last part.
+            let mut j = i - 1;
+            while j > 0 && is_noun(toks[j - 1].1) {
+                j -= 1;
+            }
+            if j == i - 1 {
+                continue;
+            }
+            let compound: String = toks[j..i - 1].iter().map(|t| t.0).collect();
+            if compound.chars().count() <= MAX_WORD {
+                links.add(&compound, p, &next);
+            }
+            let last = toks[i - 2].0;
+            if last != compound {
+                links.add(last, p, &next);
+            }
+        } else if (pf.starts_with("形容詞,") || pf.starts_with("連体詞,")) && is_noun(f) {
+            links.add(p, "", &next);
+        }
     }
 }
 
 fn main() -> ExitCode {
     let mut dict: Option<PathBuf> = None;
     let mut output: Option<PathBuf> = None;
+    let mut links_output: Option<PathBuf> = None;
     let mut min_count = 2;
     let mut inputs = Vec::new();
     let mut args = std::env::args().skip(1);
-    let usage = "usage: dll-starts -d system.dic -o OUTPUT [-m MIN_COUNT] TEXT...";
+    let usage = "usage: dll-starts -d system.dic -o OUTPUT [-l LINKS] [-m MIN_COUNT] TEXT...";
     while let Some(a) = args.next() {
         match a.as_str() {
             "-d" => dict = args.next().map(PathBuf::from),
             "-o" => output = args.next().map(PathBuf::from),
+            "-l" => links_output = args.next().map(PathBuf::from),
             "-m" => min_count = args.next().and_then(|m| m.parse().ok()).unwrap_or(2),
             "-h" | "--help" => {
                 println!("{usage}");
@@ -77,15 +132,16 @@ fn main() -> ExitCode {
             let rx = Arc::clone(&rx);
             std::thread::spawn(move || {
                 let mut worker = tokenizer.new_worker();
-                let mut counts = StartCounter::default();
+                let mut starts = StartCounter::default();
+                let mut links = LinkCounter::default();
                 loop {
                     let batch = rx.lock().unwrap().recv();
                     let Ok(batch) = batch else { break };
                     for line in &batch {
-                        count_line(&mut worker, line, &mut counts);
+                        count_line(&mut worker, line, &mut starts, &mut links);
                     }
                 }
-                counts
+                (starts, links)
             })
         })
         .collect();
@@ -109,8 +165,19 @@ fn main() -> ExitCode {
     }
     drop(tx);
     let mut counts = StartCounter::default();
+    let mut links = LinkCounter::default();
     for w in workers {
-        counts.merge(w.join().unwrap());
+        let (s, l) = w.join().unwrap();
+        counts.merge(s);
+        links.merge(l);
+    }
+    if let Some(path) = &links_output {
+        let table = links.finish(min_count);
+        if let Err(e) = table.save(path) {
+            eprintln!("dll-starts: {}: {e}", path.display());
+            return ExitCode::FAILURE;
+        }
+        eprintln!("dll-starts: {} links -> {}", table.len(), path.display());
     }
     let table = counts.finish(min_count);
     if let Err(e) = table.save(&output) {

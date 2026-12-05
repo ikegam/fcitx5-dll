@@ -13,6 +13,7 @@ use crate::dictlist::{self, DictSpec, PathEnv};
 use crate::ffi::*;
 use crate::ngram::{LanguageModel, NgramCounts, DEFAULT_ORDER};
 use crate::rank::{self, RankOptions};
+use crate::links::WordLinks;
 use crate::starts::WordStarts;
 use crate::words::WordCosts;
 use std::cell::{Cell, RefCell};
@@ -142,6 +143,8 @@ pub struct Engine {
     record: Cell<[u64; 3]>,
     /// Where verbs start (starts.bin next to the word table).
     starts: Option<WordStarts>,
+    /// Word links (links.bin next to the word table).
+    links: Option<WordLinks>,
     user_dirty: Cell<bool>,
     /// Candidates the user picked over DLL's proposal, by midasi, most
     /// recent first (saved as `choices.txt` next to the learned model).
@@ -198,6 +201,14 @@ impl Engine {
                     .map_err(|e| log(&format!("failed to load {}: {e}", p.display())))
                     .ok()
             });
+        let links = words_path
+            .map(|p| p.with_file_name("links.bin"))
+            .filter(|p| p.exists())
+            .and_then(|p| {
+                WordLinks::load(&p)
+                    .map_err(|e| log(&format!("failed to load {}: {e}", p.display())))
+                    .ok()
+            });
         let choices_file = paths.user_model.with_file_name("choices.txt");
         let (weights, record) = load_weights(&paths.user_model.with_file_name("weights.txt"));
         let engine = Rc::new(Self {
@@ -210,6 +221,7 @@ impl Engine {
             lm: RefCell::new(lm),
             words,
             starts,
+            links,
             user_dirty: Cell::new(false),
             trace: std::env::var_os("DLL_TRACE").is_some(),
             choices: RefCell::new(load_choices(&choices_file)),
@@ -432,8 +444,8 @@ impl Engine {
         let [n, first, extra] = self.record.get();
         if n > 0 {
             let text = format!(
-                "evidence {}\nfrequency {}\nprior {}\nconversions {n}\nfirst {first}\nextra {extra}\n",
-                w.evidence, w.frequency, w.prior
+                "evidence {}\nlink {}\nfrequency {}\nprior {}\nconversions {n}\nfirst {first}\nextra {extra}\n",
+                w.evidence, w.link, w.frequency, w.prior
             );
             if let Err(e) = std::fs::write(self.paths.user_model.with_file_name("weights.txt"), text) {
                 log(&format!("failed to save weights: {e}"));
@@ -566,6 +578,7 @@ fn load_weights(path: &std::path::Path) -> (rank::Weights, [u64; 3]) {
         let (f, n) = (v.parse::<f64>().ok(), v.parse::<u64>().ok());
         match (k, f, n) {
             ("evidence", Some(f), _) => w.evidence = f,
+            ("link", Some(f), _) => w.link = f,
             ("frequency", Some(f), _) => w.frequency = f,
             ("prior", Some(f), _) => w.prior = f,
             ("conversions", _, Some(n)) => record[0] = n,
@@ -1062,6 +1075,7 @@ impl State {
                 chosen: &chosen,
                 system: &system,
                 starts: self.engine.starts.as_ref(),
+                links: self.engine.links.as_ref(),
             };
             let opts = self.engine.config().rank;
             let scores = rank::scores(
@@ -1094,8 +1108,8 @@ impl State {
                 ));
                 for (t, sc) in self.last_scores.borrow().iter() {
                     log(&format!(
-                        "trace:   {t} evidence {:.2} frequency {:.2} cache {:.2} chosen {:.2} prior {:.2} = {:.2}",
-                        sc.evidence, sc.frequency, sc.cache, sc.chosen, sc.prior, sc.total()
+                        "trace:   {t} evidence {:.2} link {:.2} frequency {:.2} cache {:.2} chosen {:.2} prior {:.2} = {:.2}",
+                        sc.evidence, sc.link, sc.frequency, sc.cache, sc.chosen, sc.prior, sc.total()
                     ));
                 }
             }
