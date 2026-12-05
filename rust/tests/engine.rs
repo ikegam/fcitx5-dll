@@ -303,22 +303,57 @@ fn commit_gone_from_surrounding_text_is_not_learned() {
 
 #[test]
 fn the_users_own_pick_is_not_outvoted_by_general_frequency() {
-    // 期間 is everywhere in the corpus, 器官 nowhere; but the user picked
-    // 器官 for きかん before, so a context that says nothing keeps it.
+    // 期間 is everywhere in the corpus, 器官 nowhere; the user picks 器官
+    // over DLL's proposal once, and DLL keeps that across restarts.
     let corpus = "期間。期間中。この期間。期間限定。期間の延長。";
     let f = fixture("chosen", corpus);
     let state = State::new(f.engine.clone());
-    state.set_learning(false);
     assert_eq!(convert(&state, "その", "K i k a n SPC"), "期間");
+    assert!(
+        f.engine.choices_for("きかん").is_empty(),
+        "taking the proposal is no choice"
+    );
+    assert_eq!(pick(&state, "", "K i k a n SPC", "器官"), "器官");
+    assert_eq!(f.engine.choices_for("きかん"), vec!["器官".to_string()]);
+    f.engine.save();
+    let again = Engine::new(
+        Paths {
+            fcitx_config_dir: f.dir.clone(),
+            dictionary_list: Some(f.dir.join("dictionary_list")),
+            base_models: vec![f.dir.join("dll/base.ngram")],
+            user_model: f.dir.join("dll/none.ngram"),
+            word_models: vec![],
+        },
+        Config::default(),
+    );
+    assert_eq!(again.choices_for("きかん"), vec!["器官".to_string()]);
+    let state = State::new(again.clone());
+    state.set_learning(false);
+    assert_eq!(convert(&state, "", "K i k a n SPC"), "器官");
+}
+
+#[test]
+fn registered_words_count_as_chosen() {
+    // A word only the user dictionary has was registered by the user.
+    let f = fixture("registered", "期間。期間中。この期間。");
     std::fs::write(
         f.dir.join("user.dict"),
-        ";; okuri-ari entries.\n;; okuri-nasi entries.\nきかん /器官/\n",
+        ";; okuri-ari entries.\n;; okuri-nasi entries.\nきかん /季刊誌/\n",
     )
     .unwrap();
-    f.engine.reload_dictionaries();
-    let state = State::new(f.engine.clone());
+    let engine = Engine::new(
+        Paths {
+            fcitx_config_dir: f.dir.clone(),
+            dictionary_list: Some(f.dir.join("dictionary_list")),
+            base_models: vec![f.dir.join("dll/base.ngram")],
+            user_model: f.dir.join("dll/none.ngram"),
+            word_models: vec![],
+        },
+        Config::default(),
+    );
+    let state = State::new(engine.clone());
     state.set_learning(false);
-    assert_eq!(convert(&state, "その", "K i k a n SPC"), "器官");
+    assert_eq!(convert(&state, "", "K i k a n SPC"), "季刊誌");
 }
 
 #[test]

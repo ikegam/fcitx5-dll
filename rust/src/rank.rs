@@ -12,9 +12,9 @@ pub struct RankOptions {
     pub max_left: usize,
     /// Characters of right context (text after the cursor) fed to the model.
     pub max_right: usize,
-    /// Reorder even when no left context is known. Off by default: with no
-    /// context, the dictionary order (recently used first) is the better
-    /// guess.
+    /// Reorder even when no left context is known. Off by default; with a
+    /// word table, though, candidates are always ranked (how common a word
+    /// is beats the dictionary's order at the start of a sentence).
     pub without_context: bool,
     /// How much of a candidate's own frequency to discount, from 0 (rank by
     /// `log P(cand | context)`) to 1 (rank by how much the context raises
@@ -67,9 +67,11 @@ pub struct Context<'a> {
     /// What the user typed lately, across applications (several hundred
     /// characters), for the cache model.
     pub recent: &'a str,
-    /// What the user chose for this reading before (the user dictionary's
-    /// candidates), most recent first.
+    /// What the user chose for this reading before, most recent first.
     pub chosen: &'a [String],
+    /// The candidates in the system dictionaries' order (empty: use the
+    /// list's own order).
+    pub system: &'a [String],
 }
 
 fn tail(s: &str, n: usize) -> &str {
@@ -123,8 +125,31 @@ pub fn scores(
         }
     };
     let cached: Vec<usize> = candidates.iter().map(seen).collect();
+    // The system dictionary's order: the user dictionary also records every
+    // plain commit, so its order says little about what the user wants
+    // (that comes in through `chosen`).
+    // A word the user chose ranks where they put it, as in SKK: the latest
+    // choice first.
+    let dict_rank = |i: usize| -> usize {
+        let system = if ctx.system.is_empty() {
+            i
+        } else {
+            ctx.system
+                .iter()
+                .position(|w| w == &candidates[i])
+                .unwrap_or(ctx.system.len())
+        };
+        match ctx.chosen.iter().position(|w| w == &candidates[i]) {
+            Some(j) => system.min(j),
+            None => system,
+        }
+    };
     if candidates.len() < 2
-        || (left.is_empty() && !opts.without_context && cached.iter().all(|&n| n == 0))
+        || (left.is_empty()
+            && !opts.without_context
+            && words.map_or(true, |w| w.is_empty())
+            && cached.iter().all(|&n| n == 0)
+            && !candidates.iter().any(|c| ctx.chosen.contains(c)))
     {
         return None;
     }
@@ -135,10 +160,18 @@ pub fn scores(
         weight
             * match words {
                 Some(w) => {
-                    let cost = w
-                        .cost(ctx.reading, word)
-                        .map_or(opts.missing_word_cost, f64::from);
-                    -cost / opts.word_scale
+                    let mut cost = w.cost(ctx.reading, word);
+                    // て, た, で, だ after a one-kana stem (見て, 着た) are
+                    // particles and auxiliaries, not part of the verb: Mozc
+                    // has the verb as its stem (見, み).
+                    if ctx.okuri.starts_with(['て', 'た', 'で', 'だ']) {
+                        let stem = &word[..word.len() - ctx.okuri.len()];
+                        let stem_reading = &ctx.reading[..ctx.reading.len() - ctx.okuri.len()];
+                        if let Some(c) = w.cost(stem_reading, stem) {
+                            cost = Some(cost.map_or(c, |k| k.min(c)));
+                        }
+                    }
+                    -cost.map_or(opts.missing_word_cost, f64::from) / opts.word_scale
                 }
                 None if !lm.base.is_empty() => lm.score("", word),
                 None => 0.0,
@@ -188,7 +221,7 @@ pub fn scores(
                     frequency: frequencies[i],
                     cache,
                     chosen,
-                    prior: -opts.prior_weight * ((1 + i) as f64).ln(),
+                    prior: -opts.prior_weight * ((1 + dict_rank(i)) as f64).ln(),
                 }
             })
             .collect(),
@@ -211,9 +244,10 @@ pub fn scores(
 /// - the cache: whether the user typed the candidate lately, in any
 ///   application (a word just used is likely to come again). Such a word
 ///   also loses nothing on general frequency;
-/// - what the user chose before: a candidate in SKK's user dictionary for
-///   this reading is treated like a recent word, the latest pick most;
-/// - the dictionary order (which carries the user dictionary's recency).
+/// - what the user chose before: a candidate they picked over DLL's
+///   proposal for this reading is treated like a recent word, the latest
+///   pick most;
+/// - the system dictionary's order.
 pub fn rank(
     lm: &LanguageModel,
     words: Option<&WordCosts>,

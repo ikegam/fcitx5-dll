@@ -135,6 +135,12 @@ pub struct Engine {
     lm: RefCell<LanguageModel>,
     words: Option<WordCosts>,
     user_dirty: Cell<bool>,
+    /// Candidates the user picked over DLL's proposal, by midasi, most
+    /// recent first (saved as `choices.txt` next to the learned model).
+    choices: RefCell<std::collections::HashMap<String, Vec<String>>>,
+    choices_dirty: Cell<bool>,
+    /// Log every reordering (DLL_TRACE set when the engine starts).
+    trace: bool,
     /// What the user typed lately, across all input contexts (and so
     /// across applications): committed text and direct input, minus what
     /// was erased with BackSpace. Kept in memory only.
@@ -175,6 +181,7 @@ impl Engine {
                 .map_err(|e| log(&format!("failed to load {}: {e}", p.display())))
                 .ok()
         });
+        let choices_file = paths.user_model.with_file_name("choices.txt");
         let engine = Rc::new(Self {
             paths,
             config: RefCell::new(config),
@@ -183,6 +190,9 @@ impl Engine {
             lm: RefCell::new(lm),
             words,
             user_dirty: Cell::new(false),
+            trace: std::env::var_os("DLL_TRACE").is_some(),
+            choices: RefCell::new(load_choices(&choices_file)),
+            choices_dirty: Cell::new(false),
             recent: RefCell::new(String::new()),
             saver: RefCell::new(None),
         });
@@ -230,14 +240,14 @@ impl Engine {
         *self.dicts.borrow_mut() = dicts;
     }
 
-    /// What the user chose for this midasi before, most recent first: the
-    /// candidates of the writable (user) dictionaries.
-    fn user_choices(&self, midasi: &str, okuri: bool) -> Vec<String> {
+    /// The candidates for this midasi in the read-only (system)
+    /// dictionaries, or in the writable (user) ones, in dictionary order.
+    fn lookup_dicts(&self, midasi: &str, okuri: bool, writable: bool) -> Vec<String> {
         let midasi = cstring(midasi);
         let mut out: Vec<String> = Vec::new();
         for dict in self.dicts.borrow().iter() {
             unsafe {
-                if skk_dict_get_read_only(dict.as_ptr()) != 0 {
+                if (skk_dict_get_read_only(dict.as_ptr()) == 0) != writable {
                     continue;
                 }
                 let mut n: c_int = 0;
@@ -258,6 +268,60 @@ impl Engine {
             }
         }
         out
+    }
+
+    /// What the user chose for this midasi, most recent first: candidates
+    /// they picked over DLL's proposal, then words only the user dictionary
+    /// has (ones they registered). Plain commits that libskk also records
+    /// in the user dictionary do not count.
+    fn user_choices(&self, midasi: &str, okuri: bool, system: &[String]) -> Vec<String> {
+        let mut out = self
+            .choices
+            .borrow()
+            .get(midasi)
+            .cloned()
+            .unwrap_or_default();
+        for word in self.lookup_dicts(midasi, okuri, true) {
+            if !system.contains(&word) && !out.contains(&word) {
+                out.push(word);
+            }
+        }
+        out
+    }
+
+    /// The user picked `text` for `midasi` over DLL's proposal.
+    fn choose(&self, midasi: &str, text: &str) {
+        let mut choices = self.choices.borrow_mut();
+        let list = choices.entry(midasi.to_string()).or_default();
+        list.retain(|t| t != text);
+        list.insert(0, text.to_string());
+        list.truncate(8);
+        self.choices_dirty.set(true);
+    }
+
+    /// Undo [`Self::choose`] (the pick was erased right away).
+    fn unchoose(&self, midasi: &str, text: &str) {
+        let mut choices = self.choices.borrow_mut();
+        if let Some(list) = choices.get_mut(midasi) {
+            list.retain(|t| t != text);
+            if list.is_empty() {
+                choices.remove(midasi);
+            }
+            self.choices_dirty.set(true);
+        }
+    }
+
+    /// The recorded choices for a midasi (for tests).
+    pub fn choices_for(&self, midasi: &str) -> Vec<String> {
+        self.choices
+            .borrow()
+            .get(midasi)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn choices_path(&self) -> PathBuf {
+        self.paths.user_model.with_file_name("choices.txt")
     }
 
     /// Take a candidate back out of the writable (user) dictionaries.
@@ -308,6 +372,18 @@ impl Engine {
                 if let Some(e) = take_error(err) {
                     log(&format!("failed to save dictionaries: {e}"));
                 }
+            }
+        }
+        if self.choices_dirty.get() {
+            let text: String = self
+                .choices
+                .borrow()
+                .iter()
+                .map(|(m, list)| format!("{m}\t{}\n", list.join("\t")))
+                .collect();
+            match std::fs::write(self.choices_path(), text) {
+                Ok(()) => self.choices_dirty.set(false),
+                Err(e) => log(&format!("failed to save choices: {e}")),
             }
         }
         if self.user_dirty.get() {
@@ -426,6 +502,19 @@ fn load_rule(name: &str) -> Option<GObj<SkkRule>> {
         }
         GObj::from_full(rule)
     }
+}
+
+fn load_choices(path: &std::path::Path) -> std::collections::HashMap<String, Vec<String>> {
+    std::fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| {
+            let mut f = line.split('\t');
+            let midasi = f.next()?.to_string();
+            let list: Vec<String> = f.filter(|t| !t.is_empty()).map(String::from).collect();
+            (!list.is_empty()).then_some((midasi, list))
+        })
+        .collect()
 }
 
 fn log(msg: &str) {
@@ -656,7 +745,11 @@ impl State {
     fn take_back_pick(&self) {
         let pick = self.last_pick.borrow_mut().take();
         if let Some((midasi, okuri, text, _)) = pick {
+            if self.engine.trace {
+                log(&format!("trace: take back {text:?} for {midasi:?}"));
+            }
             self.engine.forget_choice(&midasi, okuri, &text);
+            self.engine.unchoose(&midasi, &text);
         }
     }
 
@@ -689,6 +782,17 @@ impl State {
         // learning it would only let DLL reinforce its own mistakes. A
         // conversion is learned when the user picked something else.
         let proposal_taken = matches!(picked, Some((0, _)));
+        if let Some((i, (midasi, _, text, _))) = &picked {
+            if *i > 0 && self.learning.get() {
+                self.engine.choose(midasi, text);
+            }
+        }
+        if self.engine.trace {
+            log(&format!(
+                "trace: commit {out:?} pick {:?}",
+                picked.as_ref().map(|(i, p)| (i, &p.2))
+            ));
+        }
         *self.last_pick.borrow_mut() = picked.map(|(_, p)| p);
         if !self.learning.get() {
             // Nothing typed in a password field is kept, not even in the
@@ -841,7 +945,8 @@ impl State {
             let right = self.right_context();
             let recent = self.engine.recent();
             let midasi_full = cstr_lossy(skk_candidate_get_midasi(items[0]));
-            let chosen = self.engine.user_choices(&midasi_full, okuri_entry);
+            let system = self.engine.lookup_dicts(&midasi_full, okuri_entry, false);
+            let chosen = self.engine.user_choices(&midasi_full, okuri_entry, &system);
             // The midasi is the reading, with the okuri's consonant at the
             // end for okuri-ari entries (かわk).
             let midasi = cstr_lossy(skk_candidate_get_midasi(items[0]));
@@ -866,6 +971,7 @@ impl State {
                 reading: &reading,
                 recent: &recent,
                 chosen: &chosen,
+                system: &system,
             };
             let opts = self.engine.config().rank;
             let scores = rank::scores(
@@ -882,6 +988,25 @@ impl State {
             *self.last_scores.borrow_mut() = scores
                 .map(|s| texts.iter().cloned().zip(s).collect())
                 .unwrap_or_default();
+            if self.engine.trace {
+                let tail: String = left
+                    .chars()
+                    .rev()
+                    .take(20)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect();
+                log(&format!(
+                    "trace: left {tail:?} okuri {okuri:?} reading {reading:?} chosen {chosen:?}"
+                ));
+                for (t, sc) in self.last_scores.borrow().iter() {
+                    log(&format!(
+                        "trace:   {t} evidence {:.2} frequency {:.2} cache {:.2} chosen {:.2} prior {:.2} = {:.2}",
+                        sc.evidence, sc.frequency, sc.cache, sc.chosen, sc.prior, sc.total()
+                    ));
+                }
+            }
             // As shown: the first is what DLL proposed.
             *self.last_list.borrow_mut() = Some((
                 midasi_full,
