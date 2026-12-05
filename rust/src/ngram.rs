@@ -45,12 +45,6 @@ const BACKOFF: f64 = 0.4;
 /// Pseudo-count that pulls a context's estimate toward the context-free one.
 const SMOOTHING: f64 = 10.0;
 
-fn smoothing() -> f64 {
-    std::env::var("DLL_SMOOTHING")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(SMOOTHING)
-}
 
 /// Read-only counts in the compact binary layout.
 #[derive(Debug, Clone)]
@@ -516,7 +510,6 @@ impl LanguageModel {
             // (で射 but no で射れ) counts against it. Unseen histories leave
             // the estimate as it is, so no context means no evidence.
             let own_score = self.char_score(own, c);
-            let alpha = smoothing();
             let mut p = own_score.exp();
             for skip in (0..from_left).rev() {
                 let h: String = hist[skip..].iter().collect();
@@ -525,7 +518,7 @@ impl LanguageModel {
                 let gc = self.count(&gram);
                 let hc = self.count(&h).max(gc);
                 if hc > 0.0 {
-                    p = (gc + alpha * p) / (hc + alpha);
+                    p = (gc + SMOOTHING * p) / (hc + SMOOTHING);
                 }
             }
             gain += p.ln() - own_score;

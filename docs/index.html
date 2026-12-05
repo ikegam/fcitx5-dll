@@ -64,8 +64,6 @@ h2{font-weight:900;font-size:clamp(30px,4.4vw,46px);line-height:1.1;letter-spaci
 .how h3{font-size:20px;line-height:1.35;margin:0 0 8px}
 .how p{margin:0;color:var(--mute)}
 .how .n{font:800 15px/1 "JetBrains Mono",monospace;color:var(--acc);display:block;margin-bottom:10px}
-.formula{margin:36px 0 0;padding:18px 20px;border-left:3px solid var(--acc);background:color-mix(in srgb,var(--acc) 6%,var(--bg));font-size:16px}
-.formula code{font:500 15px/1.6 "JetBrains Mono",monospace;overflow-wrap:anywhere}
 .dark{background:var(--band);color:var(--bandink)}
 .dark .sub{color:#a3a5ab}
 .tree{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:0;margin-top:8px;position:relative}
@@ -97,7 +95,7 @@ footer span:first-child{margin-right:auto}
 <nav aria-label="ページ内">
   <b>DLL</b>
   <a href="#demo">変換の例</a>
-  <a href="#how">しくみ</a>
+  <a href="#how">特長</a>
   <a href="#lineage">系譜</a>
   <a href="#install">導入</a>
   <a href="https://github.com/ikegam/fcitx5-dll">GitHub</a>
@@ -120,24 +118,24 @@ footer span:first-child{margin-right:auto}
 </div></header>
 
 <section class="band" id="demo"><div class="wrap">
-  <h2>同じ「かわく」でも、前の文で決まる</h2>
-  <p class="sub">SKK では、変換の区切りと送り仮名は自分で指定します。残る迷いは同音の候補のどれを選ぶかだけです。DLL はカーソルの前後の文を読んで、いちばん自然につながる候補を先頭に出します。</p>
+  <h2>同じ読みでも、前の文で決まる</h2>
+<p class="sub">SKK では、変換の区切りと送り仮名を自分で入れます。だから迷いは同じ読みのどれを選ぶかだけ。DLL はカーソルの前後の文を読んで、いちばん自然につながる候補を先頭に出します。</p>
   <div class="demo" id="cases"></div>
-  <p class="note">SKK-JISYO.L、Wikipedia の記事から作った文字モデル、Mozc の単語コストを使って、実際に変換した結果です。手で正解をつけた20の変換では、1番目に正解が来たのが DLL で16、辞書の順番のままで8でした。</p>
+  <p class="note">どれも実際に変換した結果です。手で正解をつけた同音語の変換では、1番目に正解が来たのが辞書の順番のままで 11/24、DLL で 20/24 でした。</p>
 </div></section>
 
 <section class="band" id="how" style="padding-top:0"><div class="wrap">
-  <h2>SKK はそのまま。並べ替えるだけ</h2>
-  <p class="sub">入力と辞書引きは libskk がこれまでどおり担当します。DLL が手を入れるのは、出てきた候補の順番だけです。</p>
-  <div class="how">
-    <div><span class="n">1</span><h3>libskk が候補を出す</h3><p>ローマ字かな変換、辞書、送り仮名、ユーザー辞書はすべて libskk です。SKK のキー操作も辞書の形式も変わりません。</p></div>
-    <div><span class="n">2</span><h3>文字 n-gram が文脈を読む</h3><p>カーソルの前の文、送り仮名、カーソルの後ろの数文字と候補が、実際につながって出てくるかを Rust で書いた文字 n-gram モデルで測ります。つながりが見つからなければ、文脈は何も変えません。</p></div>
-    <div><span class="n">3</span><h3>語の頻度は Mozc の辞書から</h3><p>候補そのものがどれだけ使われる語かは、Mozc のオープンソース辞書の単語コストで見積もります。辞書の順番（最近使った順を含む）も重みとして残します。</p></div>
-    <div><span class="n">4</span><h3>使うほど自分の文に合う</h3><p>確定した文から手元で学習します。学習結果はこの PC の中だけに置かれ、パスワード欄では学習しません。</p></div>
-  </div>
-  <p class="formula">候補の点数は <code>文脈とのつながり + 0.25 × 語の頻度 − log(1 + 辞書での順位)</code>。文脈とのつながりは、文脈があるときとないときの尤度の差で、つながる n-gram がなければ 0 です。ニューラルネットは使わず、数えた統計と辞書だけで決まります。</p>
+<h2>区切るのは人、選ぶのは DLL</h2>
+<p class="sub">人が入れた区切りと送り仮名を、そのまま手がかりにします。ふつうの IME がいちばん苦労する「どこで区切るか」の推定が要らないぶん、候補選びに集中できます。</p>
+<div class="how">
+<div><span class="n">01</span><h3>SKK のまま</h3><p>キー操作も、SKK 辞書も、ユーザー辞書もそのまま。変わるのは候補の順番だけです。</p></div>
+<div><span class="n">02</span><h3>送り仮名まで読む</h3><p><code>KiMa</code> と打てば「決ま」として、決まる・決まりの重みで選びます。「IMEはDLLで」の後は 決まり、「手で」の後は 入れる。</p></div>
+<div><span class="n">03</span><h3>アプリをまたいで覚える</h3><p>さっき別のアプリで打った語を、次の変換で先に出します。履歴はメモリの中だけに置き、パスワード欄の入力は覚えません。</p></div>
+<div><span class="n">04</span><h3>間違いは覚えない</h3><p>確定した文は、残っていたときだけ学びます。誤変換を確定してすぐ消せば、その誤りは学習されません。学習結果はこの PC の中だけです。</p></div>
+<div><span class="n">05</span><h3>一瞬で並べ替える</h3><p>Rust で書いたコアが、候補ひと揃いを平均 0.06 ミリ秒で並べ替えます。打つ速さを邪魔しません。</p></div>
+<div><span class="n">06</span><h3>選んだ理由がわかる</h3><p>ニューラルネットは使わず、数えた統計と辞書だけで決めます。同じ入力なら同じ結果になり、なぜその候補かを点数で説明できます。</p></div>
+</div>
 </div></section>
-
 <section class="band dark" id="lineage"><div class="wrap">
   <h2>SKK の系譜に連なる</h2>
   <p class="sub">変換の起点を人が決めるという SKK の考え方は、Emacs の上で生まれ、ライブラリになり、デスクトップの入力メソッドになりました。DLL はその流れの先に立っています。</p>
@@ -161,7 +159,7 @@ footer span:first-child{margin-right:auto}
         <li>Rust（cargo）、CMake、C++ コンパイラー、gettext</li>
       </ul>
       <h3 style="margin-top:24px">モデル</h3>
-      <p class="sub" style="margin:0">Wikipedia の「秀逸な記事」「良質な記事」から <code>dll-corpus</code> と <code>dll-train</code> で文字モデルを、Mozc の辞書から <code>dll-words</code> で単語コストの表を作り、<code>~/.local/share/fcitx5/dll/</code> に置きます。手順は README にあります。置かなくても、確定した文から少しずつ学習します。</p>
+      <p class="sub" style="margin:0">Wikipedia から作る文字モデルと、Mozc の辞書から作る単語コストの表を <code>~/.local/share/fcitx5/dll/</code> に置くと、使い始めから文脈が効きます。作り方は README にあります。</p>
     </div>
     <div class="code"><button class="copy" type="button" data-for="cmd">コピー</button><pre id="cmd">git clone https://github.com/ikegam/fcitx5-dll.git
 cd fcitx5-dll
@@ -185,16 +183,19 @@ sudo cmake --install build</pre></div>
   });
 
   const cases = [
-    { done: "喉が", hi: "渇", rest: "く", keys: "K a w a K u", cands: ["渇く", "乾く"], dict: ["乾く", "渇く"] },
-    { done: "洗濯物が", hi: "乾", rest: "く", keys: "K a w a K u", cands: ["乾く", "渇く"], dict: ["乾く", "渇く"] },
-    { done: "研究", hi: "機関", rest: "", keys: "K i k a n SPC", cands: ["機関", "期間", "基幹"], dict: ["期間", "機関", "基幹"] },
-    { done: "病院の", hi: "医師", rest: "", keys: "I s i SPC", cands: ["医師", "遺志", "意思"], dict: ["石", "医師", "意思"] },
-    { done: "母校の", hi: "校歌", rest: "", keys: "K o u k a SPC", cands: ["校歌", "効果", "高価"], dict: ["効果", "高価", "校歌"] },
-    { done: "博士", hi: "課程", rest: "", keys: "K a t e i SPC", cands: ["課程", "過程", "家庭"], dict: ["家庭", "過程", "課程"] }
-  ];
+{ done: "喉が", hi: "渇", rest: "く", keys: "K a w a K u", cands: ["渇く", "乾く"], dict: ["乾く", "渇く"] },
+{ done: "洗濯物が", hi: "乾", rest: "く", keys: "K a w a K u", cands: ["乾く", "渇く"], dict: ["乾く", "渇く"] },
+{ done: "絵を", hi: "描", rest: "く", keys: "K a K u", cands: ["描く", "書く", "欠く"], dict: ["書く", "掛く", "欠く"] },
+{ done: "研究", hi: "機関", rest: "", keys: "K i k a n SPC", cands: ["機関", "基幹", "期間"], dict: ["期間", "機関", "基幹"] },
+{ done: "病院の", hi: "医師", rest: "", keys: "I s i SPC", cands: ["医師", "遺志", "意思"], dict: ["石", "医師", "意思"] },
+{ done: "母校の", hi: "校歌", rest: "", keys: "K o u k a SPC", cands: ["校歌", "高価", "高架"], dict: ["効果", "高価", "校歌"] },
+{ done: "非常に", hi: "高価", rest: "", after: "な", keys: "K o u k a SPC", cands: ["高価", "効果", "硬化"], dict: ["効果", "高価", "校歌"] },
+{ done: "とても", hi: "意外", rest: "", after: "だ", keys: "I g a i SPC", cands: ["意外", "以外", "遺骸"], dict: ["以外", "意外", "遺骸"] },
+{ done: "博士", hi: "課程", rest: "", keys: "K a t e i SPC", cands: ["課程", "家庭", "河底"], dict: ["家庭", "過程", "課程"] }
+];
   document.getElementById("cases").innerHTML = cases.map(c => `
     <div class="case">
-      <div class="line"><span class="done">${c.done}</span><span class="pre">▼<em>${c.hi}</em>${c.rest}</span></div>
+      <div class="line"><span class="done">${c.done}</span><span class="pre">▼<em>${c.hi}</em>${c.rest}</span>${c.after ? `<span class="done">${c.after}</span>` : ""}</div>
       <ul class="cands">${c.cands.map(x => `<li>${x}</li>`).join("")}</ul>
       <p class="dict">辞書の順番：${c.dict.join("　")}</p>
       <div class="keys">${c.keys}</div>
