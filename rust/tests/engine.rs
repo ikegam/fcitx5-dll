@@ -137,6 +137,19 @@ fn history_is_used_without_surrounding_text() {
     assert_eq!(state.take_output().as_deref(), Some("機関"));
 }
 
+#[test]
+fn empty_surrounding_text_falls_back_to_history() {
+    // Terminals report surrounding text, but always empty.
+    let f = fixture("empty-surrounding", CORPUS);
+    let state = State::new(f.engine.clone());
+    state.set_surrounding(Some((String::new(), String::new())));
+    state.process_keys("K e n k y u u SPC RET");
+    assert_eq!(state.take_output().as_deref(), Some("研究"));
+    state.set_surrounding(Some((String::new(), String::new())));
+    state.process_keys("K i k a n SPC RET");
+    assert_eq!(state.take_output().as_deref(), Some("機関"));
+}
+
 /// Another application: a fresh state on the same engine, no context.
 fn elsewhere(f: &Fixture) -> String {
     let other = State::new(f.engine.clone());

@@ -11,7 +11,8 @@
 //!
 //! `DLL_DISCOUNT` and `DLL_PRIOR` override the ranking parameters;
 //! `DLL_USER` loads a learned model (read only), `DLL_WORDS` a word table,
-//! and `DLL_EXPLAIN` prints each candidate's score by part. A model path of `-` means
+//! and `DLL_EXPLAIN` prints each candidate's score by part. A left context written
+//! `before|after` also sets the text after the cursor. A model path of `-` means
 //! no base model. `\n` in the context stands for a line break.
 
 use dll::engine::{Config, Engine, Paths, State};
@@ -67,14 +68,17 @@ fn main() {
         let expected = cols.next();
         let show = |engine: &std::rc::Rc<Engine>| -> Vec<String> {
             let state = State::new(engine.clone());
-            state.set_surrounding(Some((left.replace("\\n", "\n"), String::new())));
+            // `before|after` gives text after the cursor too.
+            let (before, after) = left.split_once('|').unwrap_or((left, ""));
+            state.set_surrounding(Some((before.replace("\\n", "\n"), after.to_string())));
             state.process_keys(keys);
             if std::env::var_os("DLL_EXPLAIN").is_some() && std::rc::Rc::ptr_eq(engine, &dll) {
                 for (t, sc) in state.last_scores() {
                     eprintln!(
-                        "    {t}: evidence {:.2} frequency {:.2} prior {:.2} = {:.2}",
+                        "    {t}: evidence {:.2} frequency {:.2} cache {:.2} prior {:.2} = {:.2}",
                         sc.evidence,
                         sc.frequency,
+                        sc.cache,
                         sc.prior,
                         sc.total()
                     );

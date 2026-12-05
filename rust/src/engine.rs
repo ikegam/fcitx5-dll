@@ -506,9 +506,11 @@ impl State {
     }
 
     fn left_context(&self) -> String {
+        // Some applications (terminals) claim surrounding text but always
+        // report it empty: then what the user typed lately is the context.
         match self.surrounding.borrow().as_ref() {
-            Some((before, _)) => before.clone(),
-            None => self.engine.recent(),
+            Some((before, _)) if !before.is_empty() => before.clone(),
+            _ => self.engine.recent(),
         }
     }
 

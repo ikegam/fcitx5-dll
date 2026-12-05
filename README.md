@@ -109,6 +109,12 @@ cd rust
 printf '研究\tK i k a n SPC\n' | cargo run --release --example convert -- ~/.local/share/fcitx5/dll/base.ngram
 ```
 
+3列目に正解を書くと、DLL と辞書順それぞれの初候補の正解数を数えます。左の文脈を `前|後` と書くと、カーソルの後ろの文字も渡せます。`DLL_WORDS` で単語コスト表を、`DLL_EXPLAIN=1` で各候補の点数の内訳を出します。評価用の例は `rust/eval/` にあります。
+
+```sh
+DLL_WORDS=~/.local/share/fcitx5/dll/words.bin cargo run --release --example convert -- ~/.local/share/fcitx5/dll/base.ngram < eval/homophones.tsv
+```
+
 ## 設定
 
 fcitx5 の設定画面の DLL の項目、または `~/.config/fcitx5/conf/dll.conf` で変えられます。fcitx5-skk の項目に加えて、次があります。
