@@ -57,6 +57,13 @@ fn head(s: &str, n: usize) -> &str {
 
 /// Returns the new order as indices into `candidates`: `result[0]` is the
 /// index of the candidate to show first. Ties keep dictionary order.
+///
+/// Each candidate is scored by how much the context raises its likelihood
+/// (`log P(cand | context) - log P(cand)`), not by its likelihood alone.
+/// How common a word is in general is the dictionary's business: its order
+/// already reflects that, and the user dictionary's recency on top. The
+/// model only gets a say when the text around the cursor actually points
+/// to one candidate.
 pub fn rank(
     lm: &LanguageModel,
     candidates: &[String],
@@ -73,11 +80,12 @@ pub fn rank(
         .iter()
         .enumerate()
         .map(|(i, cand)| {
-            let mut s = String::with_capacity(cand.len() + ctx.okuri.len() + right.len());
-            s.push_str(cand);
-            s.push_str(ctx.okuri);
-            s.push_str(right);
-            lm.score(left, &s) - opts.prior_weight * ((1 + i) as f64).ln()
+            let word = format!("{cand}{}", ctx.okuri);
+            let in_context = lm.score(left, &format!("{word}{right}"));
+            // `right` is the same for every candidate, so leaving it out
+            // here only shifts all scores by the same amount.
+            let alone = lm.score("", &word);
+            in_context - alone - opts.prior_weight * ((1 + i) as f64).ln()
         })
         .collect();
     order.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]));
@@ -151,6 +159,37 @@ mod tests {
             right: "をむく",
         };
         assert_eq!(rank(&m, &cands, &ctx, &RankOptions::default())[0], 1);
+    }
+
+    #[test]
+    fn character_frequency_alone_does_not_reorder() {
+        // Regression: 時 typed once pulled 異時 (7th in SKK-JISYO.L) above
+        // 意地 when converting いじ, though nothing in the context
+        // pointed to it.
+        let mut lm = LanguageModel::empty();
+        lm.learn("", "時");
+        let cands = c(&["維持", "意地", "医事", "遺児", "異字", "位次", "異時"]);
+        for left in ["の", "現状を", "時"] {
+            let ctx = Context { left, okuri: "", right: "" };
+            assert_eq!(
+                rank(&lm, &cands, &ctx, &RankOptions::default()),
+                (0..cands.len()).collect::<Vec<_>>(),
+                "left={left}"
+            );
+        }
+    }
+
+    #[test]
+    fn learned_phrase_wins_in_its_context() {
+        let mut lm = LanguageModel::empty();
+        lm.learn("現状", "維持");
+        lm.learn("現状", "維持");
+        lm.learn("", "意地を張る");
+        let cands = c(&["意地", "維持"]);
+        let ctx = Context { left: "現状", okuri: "", right: "" };
+        assert_eq!(rank(&lm, &cands, &ctx, &RankOptions::default()), vec![1, 0]);
+        let ctx = Context { left: "変な", okuri: "", right: "を張る" };
+        assert_eq!(rank(&lm, &cands, &ctx, &RankOptions::default()), vec![0, 1]);
     }
 
     #[test]

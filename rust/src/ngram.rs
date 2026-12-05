@@ -197,14 +197,15 @@ impl LanguageModel {
         let mut penalty = 0.0;
         for skip in 0..h.len() {
             let hist: String = h[skip..].iter().collect();
-            let hc = self.count(&hist);
-            if hc > 0.0 {
-                let mut gram = hist;
-                gram.push(c);
-                let gc = self.count(&gram);
-                if gc > 0.0 {
-                    return penalty + (gc / hc).ln();
-                }
+            let mut gram = hist.clone();
+            gram.push(c);
+            let gc = self.count(&gram);
+            if gc > 0.0 {
+                // Learned text counts grams that cross from its context
+                // into it, but not the context's own grams, so the history
+                // can have a lower count than the gram.
+                let hc = self.count(&hist).max(gc);
+                return penalty + (gc / hc).ln();
             }
             penalty += BACKOFF.ln();
         }
