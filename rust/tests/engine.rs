@@ -154,6 +154,26 @@ fn empty_surrounding_text_falls_back_to_history() {
     assert_eq!(state.take_output().as_deref(), Some("機関"));
 }
 
+#[test]
+fn moving_the_cursor_drops_the_history_context() {
+    // After the cursor goes back, the end of the history is not what is
+    // before it.
+    let f = fixture("cursor-moved", CORPUS);
+    let state = State::new(f.engine.clone());
+    state.set_surrounding(Some((String::new(), String::new())));
+    state.process_keys("K e n k y u u SPC RET");
+    assert_eq!(state.take_output().as_deref(), Some("研究"));
+    state.process_key(0xff51, 0); // Left
+    state.set_surrounding(Some((String::new(), String::new())));
+    state.process_keys("K i k a n SPC");
+    let scores = state.last_scores();
+    assert!(!scores.is_empty());
+    assert!(
+        scores.iter().all(|(_, s)| s.evidence == 0.0),
+        "研究 is no longer the context: {scores:?}"
+    );
+}
+
 /// Another application: a fresh state on the same engine, no context.
 fn elsewhere(f: &Fixture) -> String {
     let other = State::new(f.engine.clone());

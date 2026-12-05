@@ -817,6 +817,13 @@ impl State {
             if !consumed && modifiers & (RELEASE_MASK | CONTROL_MASK | ALT_MASK) == 0 {
                 self.typed_through(keysym);
             }
+            if !consumed && modifiers & RELEASE_MASK == 0 && moves_cursor(keysym, modifiers) {
+                // The cursor went somewhere the history cannot follow (back
+                // into a sentence typed earlier): the end of the history is
+                // no longer what is before the cursor. No context is safer
+                // than a wrong one; the cache still sees the history.
+                self.engine.break_recent();
+            }
             consumed
         }
     }
@@ -1190,6 +1197,13 @@ impl State {
 }
 
 const KEY_BACKSPACE: u32 = 0xff08;
+
+/// Keys that move the cursor without typing: arrows, Home, End, Page Up
+/// and Down, and the Emacs-style Ctrl+A, E, B, F, P, N of terminals.
+fn moves_cursor(keysym: u32, modifiers: u32) -> bool {
+    matches!(keysym, 0xff50..=0xff57)
+        || (modifiers & CONTROL_MASK != 0 && matches!(char::from_u32(keysym), Some('a' | 'e' | 'b' | 'f' | 'p' | 'n')))
+}
 const KEY_RETURN: u32 = 0xff0d;
 const CONTROL_MASK: u32 = 1 << 2;
 const ALT_MASK: u32 = 1 << 3;
