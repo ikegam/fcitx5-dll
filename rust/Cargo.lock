@@ -230,7 +230,7 @@ dependencies = [
 
 [[package]]
 name = "dll"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "encoding_rs",
  "serde_json",

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.13)
-project(fcitx5-dll VERSION 0.1.0 LANGUAGES C CXX)
+project(fcitx5-dll VERSION 2.0.0 LANGUAGES C CXX)
 
 set(REQUIRED_FCITX_VERSION 5.1.12)
 option(ENABLE_TEST "Build Test" On)
