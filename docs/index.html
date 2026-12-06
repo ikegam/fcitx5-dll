@@ -19,10 +19,6 @@ hr{border:0;border-top:2px groove #c0c0c0;margin:20px 0}
 .lede{font-size:16px}
 .catch{margin:12px 0 4px;font:bold 22px/1.4 "MS PMincho","IPAPMincho","Noto Serif CJK JP",serif;color:#c00000}
 .small{font-size:12px;color:#555}
-.ticker{overflow:hidden;white-space:nowrap;border:1px inset #ccc;background:#ffffe0;margin:14px 0;padding:2px 0;font-size:14px;color:#800000}
-.ticker span{display:inline-block;padding-left:100%;animation:tick 22s linear infinite}
-@keyframes tick{to{transform:translateX(-100%)}}
-@media (prefers-reduced-motion:reduce){.ticker span{animation:none;padding-left:8px}}
 .menu{width:100%;border-collapse:collapse;margin:10px 0;text-align:center;font-size:14px}
 .menu td{border:2px outset #e0e0e0;background:#d4d0c8;padding:3px 4px}
 .news{margin:0;padding:0;list-style:none;font-size:14px}
@@ -33,9 +29,8 @@ table.t th{background:#ccccff;border:1px solid #808080;padding:3px 6px}
 table.t td{border:1px solid #808080;padding:3px 6px;vertical-align:top}
 table.t td.hit{background:#e8ffe8;font-weight:bold}
 .keys{font:13px/1.4 "Courier New",monospace}
-.kb{display:inline-flex;gap:6px;align-items:center;margin:6px 0;font:bold 16px "Courier New",monospace}
-.kb b{display:inline-block;width:28px;height:28px;line-height:28px;text-align:center;background:#e0e0e0;border:2px outset #fff}
-.kb b.to{background:#1a1aff;color:#fff;border-color:#8080ff}
+pre.aa{display:inline-block;margin:8px 0 0;text-align:left;background:#fff;color:#000;border:0;font:14px/1.3 "Courier New",monospace}
+pre.aa b{color:#1a1aff}
 ul.good{padding-left:0;list-style:none}
 ul.good li{margin:8px 0;padding-left:20px;text-indent:-20px}
 ul.good li::before{content:"▼";color:#00c000;margin-right:6px}
@@ -53,11 +48,16 @@ pre{background:#000;color:#00ff00;padding:10px 12px;overflow-x:auto;font:13px/1.
 <h1>DLLのページへようこそ</h1>
 <p class="catch">DLLなら、もう選び直さない。</p>
 <p class="lede">SKKの次の入力メソッド。<br>打ち方はSKKのまま、変換候補を文脈で選びます。</p>
-<div class="kb" aria-label="Sの右隣がD、Kの右隣がL"><b>S</b>→<b class="to">D</b>　<b>K</b>→<b class="to">L</b>　<b>K</b>→<b class="to">L</b></div>
+<pre class="aa" role="img" aria-label="QWERTYキーボードの絵。Sの右隣がD、Kの右隣がL">+---+---+---+---+---+---+---+---+---+---+
+| Q | W | E | R | T | Y | U | I | O | P |
++-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+  | A | S | <b>D</b> | F | G | H | J | K | <b>L</b> | ; |
+  +---+---+---+---+---+---+---+---+---+---+
+        S--&gt;<b>D</b>                   K--&gt;<b>L</b>
+
+               SKK  --&gt;  <b>DLL</b></pre>
 <p class="small">SとKを、QWERTYでひとつ右へ。だからDLL。</p>
 </div>
-
-<div class="ticker" aria-hidden="true"><span>DLLなら、もう選び直さない。区切りは人が入れる。選ぶのはDLLが引き受ける。SKKの打ち方のまま、変換候補を文脈で選ぶ入力メソッドDLLを公開しました。</span></div>
 
 <table class="menu"><tr>
 <td><a href="#news">新着情報</a></td>
