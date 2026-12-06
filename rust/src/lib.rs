@@ -11,5 +11,6 @@ pub mod engine;
 pub mod links;
 pub mod ffi;
 pub mod ngram;
+pub mod packed;
 pub mod rank;
 pub mod words;

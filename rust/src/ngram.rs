@@ -137,6 +137,9 @@ impl Compact {
 enum Store {
     Map(HashMap<Box<str>, u32>),
     Compact(Compact),
+    /// Read-only, without keys ([`crate::packed`]), and the number of
+    /// grams of the table it was packed from.
+    Packed(crate::packed::Packed, usize),
 }
 
 #[derive(Debug, Clone)]
@@ -165,6 +168,7 @@ impl NgramCounts {
         match &self.store {
             Store::Map(m) => m.len(),
             Store::Compact(c) => c.n,
+            Store::Packed(_, len) => *len,
         }
     }
 
@@ -180,19 +184,49 @@ impl NgramCounts {
         match &self.store {
             Store::Map(m) => m.get(gram).copied().unwrap_or(0),
             Store::Compact(c) => c.count(gram),
+            Store::Packed(p, _) => p.count(gram),
         }
     }
 
     /// The counts as a mutable map, converting a compact model if needed.
+    /// A packed table has no keys to convert: it starts over empty.
     fn map_mut(&mut self) -> &mut HashMap<Box<str>, u32> {
-        if let Store::Compact(c) = &self.store {
-            let m = c.iter().map(|(g, n)| (g.into(), n)).collect();
-            self.store = Store::Map(m);
+        match &self.store {
+            Store::Compact(c) => {
+                let m = c.iter().map(|(g, n)| (g.into(), n)).collect();
+                self.store = Store::Map(m);
+            }
+            Store::Packed(..) => {
+                self.store = Store::Map(HashMap::new());
+                self.total = 0;
+            }
+            Store::Map(_) => {}
         }
         match &mut self.store {
             Store::Map(m) => m,
-            Store::Compact(_) => unreachable!(),
+            _ => unreachable!(),
         }
+    }
+
+    /// Whether the continuations of history `h` were dropped when the
+    /// table was packed: then the table knows nothing of what follows `h`,
+    /// and `h` must count as never seen as a history.
+    pub fn pruned_after(&self, h: &str) -> bool {
+        match &self.store {
+            Store::Packed(p, _) => p.flagged(h),
+            _ => false,
+        }
+    }
+
+    /// Whether the table keeps its keys (packed tables do not, and cannot
+    /// be saved or listed).
+    pub fn has_keys(&self) -> bool {
+        !matches!(self.store, Store::Packed(..))
+    }
+
+    /// Every gram and its count, sorted bytewise (none for a packed table).
+    pub fn entries(&self) -> Vec<(&str, u32)> {
+        self.sorted()
     }
 
     /// Count the grams of `text`. `context` is text that came right before
@@ -269,6 +303,7 @@ impl NgramCounts {
 
     /// Write the text format (used for the learned model).
     pub fn save(&self, path: &Path) -> io::Result<()> {
+        self.keys_needed()?;
         write_atomic(path, |w| {
             writeln!(w, "{MAGIC}")?;
             writeln!(w, "order {}", self.order)?;
@@ -281,6 +316,7 @@ impl NgramCounts {
 
     /// Write the compact binary format (used for base models).
     pub fn save_compact(&self, path: &Path) -> io::Result<()> {
+        self.keys_needed()?;
         let grams = self.sorted();
         let too_big = || io::Error::new(io::ErrorKind::InvalidInput, "model too large");
         write_atomic(path, |w| {
@@ -305,11 +341,20 @@ impl NgramCounts {
         })
     }
 
+    fn keys_needed(&self) -> io::Result<()> {
+        if self.has_keys() {
+            Ok(())
+        } else {
+            Err(io::Error::new(io::ErrorKind::Unsupported, "a packed table has no keys to save"))
+        }
+    }
+
     /// Grams sorted bytewise.
     fn sorted(&self) -> Vec<(&str, u32)> {
         let mut v: Vec<(&str, u32)> = match &self.store {
             Store::Map(m) => m.iter().map(|(g, &c)| (&**g, c)).collect(),
             Store::Compact(c) => c.iter().collect(),
+            Store::Packed(..) => Vec::new(),
         };
         v.sort_unstable_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
         v
@@ -322,6 +367,15 @@ impl NgramCounts {
             use std::io::Read;
             let mut f = File::open(path)?;
             let n = f.read(&mut head)?;
+            if n == 8 && &head == crate::packed::MAGIC {
+                drop(f);
+                let (p, order, total, len) = crate::packed::Packed::parse(std::fs::read(path)?)?;
+                return Ok(Self {
+                    order,
+                    store: Store::Packed(p, len),
+                    total,
+                });
+            }
             if n == 8 && &head == COMPACT_MAGIC {
                 drop(f);
                 let (c, order, total) = Compact::parse(std::fs::read(path)?)?;
@@ -515,7 +569,14 @@ impl LanguageModel {
                 let mut gram = h.clone();
                 gram.push(c);
                 let gc = self.count(&gram);
-                let hc = self.count(&h).max(gc);
+                // A history whose continuations the packed base model
+                // dropped says nothing: only learned counts are left.
+                let hc = if self.base.pruned_after(&h) {
+                    self.user_weight * f64::from(self.user.count(&h))
+                } else {
+                    self.count(&h)
+                }
+                .max(gc);
                 if hc > 0.0 {
                     p = (gc + SMOOTHING * p) / (hc + SMOOTHING);
                 }
@@ -652,6 +713,30 @@ mod tests {
         assert_eq!(l.order(), 3);
         assert_eq!(l.total(), m.total());
         assert_eq!(l.count("日は晴"), 1);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_packed_model_scores_as_the_original() {
+        let mut m = NgramCounts::new(3);
+        for _ in 0..3 {
+            m.add_text("", "喉が渇く。喉が渇いた。洗濯物が乾く。髪が乾いた。期間は長い。");
+        }
+        let dir = std::env::temp_dir().join(format!("dll-ngram-packed-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("m.bin");
+        let opts = crate::packed::Options { extra_bits: 20, ..Default::default() };
+        crate::packed::write(&path, m.order(), m.total(), m.len(), &m.entries(), opts).unwrap();
+        let p = NgramCounts::load(&path).unwrap();
+        assert!(!p.has_keys());
+        assert_eq!((p.order(), p.total(), p.len()), (m.order(), m.total(), m.len()));
+        assert!(p.save(&dir.join("x")).is_err());
+        let a = LanguageModel::new(m, NgramCounts::new(3), 4.0);
+        let b = LanguageModel::new(p, NgramCounts::new(3), 4.0);
+        for (left, text) in [("喉が", "渇く"), ("洗濯物が", "乾く"), ("髪が", "渇いた"), ("", "期間")] {
+            assert_eq!(a.association(left, text), b.association(left, text), "{left}{text}");
+            assert_eq!(a.score(left, text), b.score(left, text), "{left}{text}");
+        }
         std::fs::remove_dir_all(dir).ok();
     }
 }
