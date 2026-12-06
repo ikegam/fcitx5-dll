@@ -84,6 +84,11 @@ fn count_line(
             }
         } else if (pf.starts_with("形容詞,") || pf.starts_with("連体詞,")) && is_noun(f) {
             links.add(p, "", &next);
+            // 厚い本 also says 本が厚い: an adjective before a noun can be
+            // said of it.
+            if let Some(adj) = pf.starts_with("形容詞,自立").then(|| base_key(pf)).flatten() {
+                links.add(surface, "が", &adj);
+            }
         }
     }
 }
