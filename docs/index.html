@@ -133,11 +133,13 @@ cd fcitx5-dll
 cmake -B build -DCMAKE_INSTALL_PREFIX=/usr
 cmake --build build
 sudo cmake --install build</pre>
-<p>Wikipediaから作る文字モデルと、Mozcの辞書から作る単語コストの表を <code>~/.local/share/fcitx5/dll/</code> に置くと、使い始めから文脈が効きます。作り方としくみの詳しい説明は <a href="https://github.com/ikegam/fcitx5-dll#readme">README</a> にあります。</p>
+<p>Arch Linuxなら AUR の <code>fcitx5-dll-git</code> でも入ります。</p>
+<p>文脈で選ぶための表（約26MB）は <a href="https://github.com/ikegam/dll-models/releases/latest">dll-models</a> で配っています。4つのファイルを <code>~/.local/share/fcitx5/dll/</code> に置いて <code>fcitx5 -r -d</code> すると、使い始めから文脈が効きます。表はWikipedia（CC BY-SA 4.0）とMozcの辞書から作っています。自分で作る方法としくみの詳しい説明は <a href="https://github.com/ikegam/fcitx5-dll#readme">README</a> にあります。</p>
 
 <h2 id="links">リンク集</h2>
 <ul class="news">
 <li><a href="https://github.com/ikegam/fcitx5-dll">DLL（GitHub）</a></li>
+<li><a href="https://github.com/ikegam/dll-models">DLLの表（GitHub）</a></li>
 <li><a href="http://openlab.jp/skk/index-j.html">SKK Openlab</a></li>
 <li><a href="https://github.com/skk-dev/ddskk">DDSKK</a></li>
 <li><a href="https://github.com/skk-dev/dict">SKK辞書</a></li>

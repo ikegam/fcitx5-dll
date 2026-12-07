@@ -225,7 +225,9 @@ cd build && ctest --output-on-failure
 
 ベースモデルは一般的な日本語の文章から数えた文字n-gramです。置いておくと、使い始めから文脈が効きます。置かなくても動き、確定した文から少しずつ学習します。
 
-モデルはDLLに同梱していません。自分で作って`~/.local/share/fcitx5/dll/base.ngram`に置いてください（全ユーザー向けなら`/usr/share/fcitx5/dll/base.ngram`）。
+モデルはDLLに同梱していません。パック済みの4つの表（約26MB）を[dll-models](https://github.com/ikegam/dll-models/releases/latest)で配っているので、`~/.local/share/fcitx5/dll/`（全ユーザー向けなら`/usr/share/fcitx5/dll/`）に置いて`fcitx5 -r -d`してください。表はWikipedia由来の部分がCC BY-SA 4.0、単語コスト（`words.bin`）がMozcとIPAdicの条件です。
+
+自分で作るときは、次の手順で作って`~/.local/share/fcitx5/dll/base.ngram`などに置きます。
 
 ### 日本語版Wikipediaから作る
 
@@ -311,7 +313,7 @@ cargo run --release --features pack --bin dll-pack -- \
 
 ### ライセンスの注意
 
-Wikipediaの本文はCC BY-SA 4.0です。作ったモデルを自分で使うだけなら問題ありませんが、配布する場合は、出典の表示と同じライセンスでの提供が必要です。
+Wikipediaの本文はCC BY-SA 4.0です。作ったモデルを自分で使うだけなら問題ありませんが、配布する場合は、出典の表示と同じライセンスでの提供が必要です。配っている表（[dll-models](https://github.com/ikegam/dll-models)）は、そのとおりCC BY-SA 4.0で出し、出典とMozc・IPAdicのライセンス文を添えています。
 
 ### 変換を試す
 
