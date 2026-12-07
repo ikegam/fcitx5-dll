@@ -59,9 +59,46 @@ pub fn hash(key: &[u8]) -> u64 {
     h ^ (h >> 31)
 }
 
+/// The bytes of a table: read into memory, or mapped from its file so
+/// only the pages lookups touch are resident (and the kernel may drop them).
+#[derive(Debug, Clone)]
+pub enum Bytes {
+    Owned(Vec<u8>),
+    Mapped(std::sync::Arc<memmap2::Mmap>),
+}
+
+impl std::ops::Deref for Bytes {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        match self {
+            Bytes::Owned(v) => v,
+            Bytes::Mapped(m) => m,
+        }
+    }
+}
+
+impl From<Vec<u8>> for Bytes {
+    fn from(v: Vec<u8>) -> Self {
+        Bytes::Owned(v)
+    }
+}
+
+impl Bytes {
+    /// Map `path` read-only. Tables are replaced by rename, never
+    /// rewritten in place, so the mapping stays valid.
+    pub fn map(path: &std::path::Path) -> io::Result<Self> {
+        let f = std::fs::File::open(path)?;
+        // SAFETY: the file is only ever replaced by rename (see `write`).
+        let m = unsafe { memmap2::Mmap::map(&f)? };
+        #[cfg(unix)]
+        m.advise(memmap2::Advice::Random).ok();
+        Ok(Bytes::Mapped(std::sync::Arc::new(m)))
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Packed {
-    data: Vec<u8>,
+    data: Bytes,
     n: usize,
     low_bits: u32,
     val_bits: u32,
@@ -79,7 +116,8 @@ fn bad(m: &str) -> io::Error {
 
 impl Packed {
     /// Checks the layout; returns the table, its order, total and len.
-    pub fn parse(data: Vec<u8>) -> io::Result<(Self, usize, u64, usize)> {
+    pub fn parse(data: impl Into<Bytes>) -> io::Result<(Self, usize, u64, usize)> {
+        let data: Bytes = data.into();
         if data.len() < HEADER || &data[..8] != MAGIC {
             return Err(bad("not a packed DLL table"));
         }

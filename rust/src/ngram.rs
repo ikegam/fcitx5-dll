@@ -369,7 +369,7 @@ impl NgramCounts {
             let n = f.read(&mut head)?;
             if n == 8 && &head == crate::packed::MAGIC {
                 drop(f);
-                let (p, order, total, len) = crate::packed::Packed::parse(std::fs::read(path)?)?;
+                let (p, order, total, len) = crate::packed::Packed::parse(crate::packed::Bytes::map(path)?)?;
                 return Ok(Self {
                     order,
                     store: Store::Packed(p, len),

@@ -1,6 +1,6 @@
 [package]
 name = "dll"
-version = "2.0.0"
+version = "2.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "DLL: SKK with context-aware candidate ranking (character n-gram)"
@@ -17,6 +17,7 @@ panic = "abort"
 lto = true
 
 [dependencies]
+memmap2 = "0.9"
 serde_json = "1"
 ureq = "2"
 vibrato = { version = "0.5.3", optional = true }
