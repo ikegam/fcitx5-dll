@@ -93,7 +93,7 @@ fn main() {
                         sc.cache,
                         sc.chosen,
                         sc.prior,
-                        sc.total()
+                        sc.weighted(&engine.weights())
                     );
                 }
             }

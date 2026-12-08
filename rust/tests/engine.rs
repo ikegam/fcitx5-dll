@@ -50,6 +50,9 @@ fn fixture_with_words(name: &str, corpus: &str, mozc: &[&str]) -> Fixture {
     let mut base = NgramCounts::new(3);
     base.add_text("", corpus);
     base.save_compact(&dir.join("dll/base.ngram")).unwrap();
+    // A corpus of a few sentences gives far weaker context evidence than
+    // a real table: count it in full, not at the default half.
+    std::fs::write(dir.join("dll/weights.txt"), "evidence 1\n").unwrap();
     let paths = Paths {
         fcitx_config_dir: dir.clone(),
         dictionary_list: Some(dir.join("dictionary_list")),
@@ -306,6 +309,24 @@ fn erased_commit_is_not_learned() {
 }
 
 #[test]
+fn ctrl_h_erases_a_pick_like_backspace() {
+    // Ctrl+H is BackSpace in terminals: the pick is taken back, weights
+    // and all.
+    let f = fixture("ctrlh", CORPUS);
+    let state = State::new(f.engine.clone());
+    let before = f.engine.weights();
+    assert_eq!(pick(&state, "合成", "K a w a SPC", "革"), "革");
+    assert_ne!(f.engine.weights(), before, "a pick past the proposal teaches the weights");
+    for _ in 0.."革".chars().count() {
+        assert!(!state.process_key(u32::from('h'), 1 << 2), "Ctrl+H goes to the app");
+    }
+    assert_eq!(f.engine.weights(), before);
+    state.set_surrounding(Some(("合成".into(), String::new())));
+    assert_eq!(convert(&state, "合成", "K a w a SPC"), "川");
+    assert_eq!(f.engine.model_stats().1, 0);
+}
+
+#[test]
 fn commit_gone_from_surrounding_text_is_not_learned() {
     // Erased some other way (selection, cut): the application no longer
     // shows it before the cursor.
@@ -410,6 +431,8 @@ fn saves_are_batched() {
     let state = State::new(f.engine.clone());
     let choices = f.dir.join("dll/choices.txt");
     let weights = f.dir.join("dll/weights.txt");
+    // The fixture's own, already read.
+    std::fs::remove_file(&weights).unwrap();
     f.engine.save();
     assert!(!weights.exists(), "nothing learned, nothing written");
     assert_eq!(pick(&state, "", "K i k a n SPC", "器官"), "器官");

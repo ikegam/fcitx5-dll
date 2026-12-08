@@ -74,6 +74,8 @@ struct Pick {
     out: String,
     entry: UserEntry,
     choices: Option<Vec<String>>,
+    /// The score weights before this pick taught them.
+    weights: rank::Weights,
 }
 
 /// A candidate list as shown: midasi, okuri-ari, texts in the order
@@ -952,6 +954,9 @@ impl State {
             let consumed = skk_context_process_key_event(self.ctx.as_ptr(), key.as_ptr()) != 0;
             if !consumed && modifiers & (RELEASE_MASK | CONTROL_MASK | ALT_MASK) == 0 {
                 self.typed_through(keysym);
+            } else if !consumed && is_ctrl_h(keysym, modifiers) {
+                // BackSpace in terminals, Emacs and readline.
+                self.typed_through(KEY_BACKSPACE);
             }
             if !consumed && modifiers & RELEASE_MASK == 0 && moves_cursor(keysym, modifiers) {
                 // The cursor went somewhere the history cannot follow (back
@@ -1024,6 +1029,9 @@ impl State {
             }
             self.engine.restore_entry(&p.midasi, p.okuri, &p.text, &p.entry);
             self.engine.unchoose(&p.midasi, p.choices);
+            if self.engine.weights.replace(p.weights) != p.weights {
+                self.engine.weights_dirty.set(true);
+            }
         }
     }
 
@@ -1053,6 +1061,7 @@ impl State {
                 .filter(|(_, t)| out.starts_with(t.as_str()))
                 .max_by_key(|(_, t)| t.len())?;
             let choices = self.engine.choices.borrow().get(&midasi).cloned();
+            let weights = self.engine.weights.get();
             Some((
                 i,
                 Pick {
@@ -1062,6 +1071,7 @@ impl State {
                     out: out.clone(),
                     entry,
                     choices,
+                    weights,
                 },
             ))
         });
@@ -1308,7 +1318,7 @@ impl State {
                 for (t, sc) in self.last_scores.borrow().iter() {
                     log(&format!(
                         "trace:   {t} evidence {:.2} link {:.2} frequency {:.2} cache {:.2} chosen {:.2} prior {:.2} = {:.2}",
-                        sc.evidence, sc.link, sc.frequency, sc.cache, sc.chosen, sc.prior, sc.total()
+                        sc.evidence, sc.link, sc.frequency, sc.cache, sc.chosen, sc.prior, sc.weighted(&self.engine.weights.get())
                     ));
                 }
             }
@@ -1363,7 +1373,12 @@ fn moves_cursor(keysym: u32, modifiers: u32) -> bool {
     matches!(keysym, 0xff50..=0xff57)
         || (modifiers & CONTROL_MASK != 0 && matches!(char::from_u32(keysym), Some('a' | 'e' | 'b' | 'f' | 'p' | 'n')))
 }
+/// Ctrl+H and nothing else held.
+fn is_ctrl_h(keysym: u32, modifiers: u32) -> bool {
+    keysym == u32::from('h') && modifiers & (RELEASE_MASK | CONTROL_MASK | ALT_MASK | SHIFT_MASK) == CONTROL_MASK
+}
 const KEY_RETURN: u32 = 0xff0d;
+const SHIFT_MASK: u32 = 1;
 const CONTROL_MASK: u32 = 1 << 2;
 const ALT_MASK: u32 = 1 << 3;
 const RELEASE_MASK: u32 = 1 << 30;

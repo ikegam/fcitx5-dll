@@ -134,6 +134,11 @@ impl Score {
 /// How much each part of the score counts, learned from the user's
 /// corrections: every time they press space past DLL's proposal, DLL lost,
 /// and that tells which way to move.
+///
+/// The context evidence starts at half: at full weight it outvoted the
+/// word costs and the dictionary order on text DLL was not built from
+/// (Wikinews and Wikibooks: 4361 of 5000 first right at 1, 4442 at 0.5,
+/// better on both halves; the hand-checked sets hold).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Weights {
     pub evidence: f64,
@@ -145,7 +150,7 @@ pub struct Weights {
 impl Default for Weights {
     fn default() -> Self {
         Self {
-            evidence: 1.0,
+            evidence: 0.5,
             link: 1.0,
             frequency: 1.0,
             prior: 1.0,
@@ -160,16 +165,27 @@ impl Weights {
 
     /// The user picked `picked` over the candidates shown above it: a
     /// perceptron step toward weights that would have put it first. Small
-    /// and bounded, so one odd pick cannot upset the ranking.
+    /// and bounded, so one odd pick cannot upset the ranking: the step
+    /// follows the difference in scores, but moves the weights by at most
+    /// `RATE` in all (a context never seen differs by several nats, and
+    /// a plain perceptron step would move as much as a dozen ordinary
+    /// picks).
     pub fn learn(&mut self, picked: &Score, above: &[Score]) {
         for s in above {
             if picked.weighted(self) > s.weighted(self) {
                 continue;
             }
-            self.evidence += Self::RATE * (picked.evidence - s.evidence);
-            self.link += Self::RATE * (picked.link - s.link);
-            self.frequency += Self::RATE * (picked.frequency - s.frequency);
-            self.prior += Self::RATE * (picked.prior - s.prior);
+            let d = [
+                picked.evidence - s.evidence,
+                picked.link - s.link,
+                picked.frequency - s.frequency,
+                picked.prior - s.prior,
+            ];
+            let step = Self::RATE / d.iter().map(|x| x * x).sum::<f64>().sqrt().max(1.0);
+            self.evidence += step * d[0];
+            self.link += step * d[1];
+            self.frequency += step * d[2];
+            self.prior += step * d[3];
         }
         for w in [&mut self.evidence, &mut self.link, &mut self.frequency, &mut self.prior] {
             *w = w.clamp(Self::MIN, Self::MAX);
@@ -374,7 +390,7 @@ mod tests {
         let picked = Score { evidence: 0.5, link: 0.0, frequency: -0.5, cache: 0.0, chosen: 0.0, prior: -0.7 };
         let mut w = Weights::default();
         w.learn(&picked, &[proposed]);
-        assert!(w.evidence < 1.0 && w.frequency > 1.0 && w.prior < 1.0, "{w:?}");
+        assert!(w.evidence < 0.5 && w.frequency > 1.0 && w.prior < 1.0, "{w:?}");
         // Already ahead: nothing to learn.
         let before = w;
         w.learn(&proposed, &[picked]);
@@ -384,6 +400,22 @@ mod tests {
             w.learn(&picked, &[proposed]);
         }
         assert!(w.evidence >= 0.25 && w.frequency <= 4.0, "{w:?}");
+    }
+
+    #[test]
+    fn one_pick_moves_the_weights_a_little_however_far_apart_the_scores() {
+        // The proposal had context evidence the pick lacked by 12 nats.
+        let proposed = Score { evidence: 4.0, link: 0.0, frequency: -1.0, cache: 0.0, chosen: 0.0, prior: 0.0 };
+        let picked = Score { evidence: -8.0, link: 0.0, frequency: -0.5, cache: 0.0, chosen: 0.0, prior: -0.7 };
+        let before = Weights { evidence: 2.0, ..Weights::default() };
+        let mut w = before;
+        w.learn(&picked, &[proposed]);
+        let moved = ((w.evidence - before.evidence).powi(2)
+            + (w.link - before.link).powi(2)
+            + (w.frequency - before.frequency).powi(2)
+            + (w.prior - before.prior).powi(2))
+        .sqrt();
+        assert!(w.evidence < before.evidence && moved <= Weights::RATE + 1e-12, "{w:?}");
     }
     use crate::ngram::NgramCounts;
 
@@ -399,7 +431,7 @@ mod tests {
 
     #[test]
     fn picks_candidate_that_fits_left_context() {
-        let m = lm("喉が渇く。喉が渇いた。喉が渇く。洗濯物が乾く。洗濯物が乾いた。");
+        let m = lm(&"喉が渇く。喉が渇いた。喉が渇く。洗濯物が乾く。洗濯物が乾いた。".repeat(4));
         let cands = c(&["乾", "渇"]);
         let ctx = Context {
             left: "喉が",
