@@ -16,7 +16,8 @@
 //!
 //! `DLL_ARMS` picks arms by name (comma-separated; default all):
 //! skk, skk+study, dll, dll+study, dll+study-all.
-//! `DLL_STUDY_WEIGHT` overrides the bonus of the study part.
+//! `DLL_STUDY_WEIGHT` overrides the bonus of the study part, `DLL_RECENT`
+//! the characters of history each window keeps.
 //! `DLL_REPLAY_DIFF` prints, on stderr, each conversion where the arms
 //! disagree on whether the word came first, with each arm's place for it.
 
@@ -208,6 +209,9 @@ impl Dll {
         };
         if let Some(w) = std::env::var("DLL_STUDY_WEIGHT").ok().and_then(|v| v.parse().ok()) {
             config.rank.study_weight = w;
+        }
+        if let Some(n) = std::env::var("DLL_RECENT").ok().and_then(|v| v.parse().ok()) {
+            config.recent_chars = n;
         }
         let engine = Engine::new(
             Paths {

@@ -36,6 +36,9 @@ pub struct RankOptions {
     /// Shortest candidate (okurigana included, in characters) the cache
     /// counts: a lone kanji turns up inside too many other words.
     pub cache_min_chars: usize,
+    /// The cache counts the last this many characters of the history in
+    /// full; older ones only lift a word to the best frequency.
+    pub cache_near_chars: usize,
     /// Bonus for the word the user chose last for this reading after the
     /// same word a few conversions back (skk-study's association).
     pub study_weight: f64,
@@ -65,6 +68,7 @@ impl Default for RankOptions {
             missing_word_cost: 8000.0,
             cache_weight: 1.0,
             cache_min_chars: 2,
+            cache_near_chars: 1000,
             study_weight: 2f64.ln(),
             evidence_floor: None,
         }
@@ -225,7 +229,19 @@ pub fn scores(
             ctx.recent.matches(word.as_str()).count()
         }
     };
-    let cached: Vec<usize> = candidates.iter().map(seen).collect();
+    let near_recent = tail(ctx.recent, opts.cache_near_chars);
+    let seen_near = |cand: &String| {
+        let word = format!("{cand}{}", ctx.okuri);
+        if word.chars().count() < opts.cache_min_chars || near_recent.is_empty() {
+            0
+        } else {
+            near_recent.matches(word.as_str()).count()
+        }
+    };
+    // Seen only further back than the near window: older text has moved on
+    // to other topics more often, so it only says the word is the user's.
+    let far: Vec<bool> = candidates.iter().map(|c| seen_near(c) == 0 && seen(c) > 0).collect();
+    let cached: Vec<usize> = candidates.iter().map(seen_near).collect();
     // The system dictionary's order: the user dictionary also records every
     // plain commit, so its order says little about what the user wants
     // (that comes in through `chosen`).
@@ -340,6 +356,8 @@ pub fn scores(
                 // little for each time it was seen.
                 let cache = if cached[i] > 0 {
                     (top - frequencies[i]) + opts.cache_weight * (1.0 + cached[i] as f64).ln()
+                } else if far[i] && !ctx.chosen.contains(&candidates[i]) {
+                    top - frequencies[i]
                 } else {
                     0.0
                 };
@@ -513,6 +531,24 @@ mod tests {
             rank(&m, None, &cands, &ctx, &RankOptions::default()),
             vec![0, 1]
         );
+    }
+
+    #[test]
+    fn older_history_only_lifts_a_word() {
+        // In the last few characters, a word gets the cache's bonus; further
+        // back it only loses nothing on frequency.
+        let m = lm("研究機関の発表。研究機関の予算。呼吸器官。");
+        let cands = c(&["機関", "器官"]);
+        let opts = RankOptions { cache_near_chars: 5, ..RankOptions::default() };
+        let cache = |recent: &str| {
+            let ctx = Context { left: "の", recent, ..Default::default() };
+            scores(&m, None, &cands, &ctx, &opts).unwrap()[1]
+        };
+        let near = cache("あいう器官");
+        let far = cache("器官あいうえおかき");
+        assert!(near.cache > far.cache, "{near:?} {far:?}");
+        assert!((far.frequency + far.cache - near.frequency - near.cache + (2f64).ln()).abs() < 1e-9);
+        assert_eq!(cache("あいうえおかき").cache, 0.0);
     }
 
     #[test]

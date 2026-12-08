@@ -200,6 +200,24 @@ fn recent_words_come_first_later_in_the_same_window() {
 }
 
 #[test]
+fn the_history_keeps_as_many_characters_as_set() {
+    let f = fixture("history-length", CORPUS);
+    f.engine.set_config(Config {
+        recent_chars: 10,
+        ..f.engine.config()
+    });
+    let state = State::new(f.engine.clone());
+    state.remember("あいうえおかきくけこさしすせそ");
+    assert_eq!(state.recent(), "かきくけこさしすせそ");
+    f.engine.set_config(Config {
+        recent_chars: 0,
+        ..f.engine.config()
+    });
+    state.remember("た");
+    assert_eq!(state.recent(), "");
+}
+
+#[test]
 fn recent_words_stay_in_their_window() {
     // Another application (another input context) has its own history.
     // (What the user picked over DLL's proposal counts everywhere; typed

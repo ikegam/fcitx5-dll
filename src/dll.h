@@ -117,7 +117,11 @@ FCITX_CONFIGURATION(
     Option<int, IntConstrain> userWeight{
         this, "UserModelWeight",
         _("Weight of learned text against the base model"), 4,
-        IntConstrain(1, 100)};);
+        IntConstrain(1, 100)};
+    Option<int, IntConstrain> historyLength{
+        this, "HistoryLength",
+        _("Characters of recent typing kept per window"), 5000,
+        IntConstrain(0, 100000)};);
 
 class DllIMEngine;
 

@@ -30,6 +30,7 @@ typedef struct DllCoreConfig {
     bool rank_without_context;
     bool learn;
     double user_weight;
+    uint32_t recent_chars;
 } DllCoreConfig;
 
 DllEngine *dll_engine_new(const char *fcitx_config_dir,

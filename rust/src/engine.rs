@@ -173,6 +173,9 @@ pub struct Config {
     /// Keep it for plain commits of the first candidate too, as skk-study
     /// does by default; otherwise only when the user picked another.
     pub study_first: bool,
+    /// Characters of recent history each window keeps, for the cache and
+    /// as context where the application reports none.
+    pub recent_chars: usize,
 }
 
 impl Default for Config {
@@ -189,6 +192,7 @@ impl Default for Config {
             user_weight: 4.0,
             study: false,
             study_first: false,
+            recent_chars: RECENT_CHARS,
         }
     }
 }
@@ -837,8 +841,10 @@ const AUTO_START_HENKAN_KEYWORDS: &[&str] = &[
 /// Least time between saves fcitx5 asks for ([`Engine::save_soon`]).
 const SAVE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(600);
 
-/// Characters of recent typing each input context keeps.
-pub const RECENT_CHARS: usize = 1000;
+/// Characters of recent typing each input context keeps, by default. The
+/// cache counts the last [`rank::RankOptions::cache_near_chars`] of them in
+/// full; older ones only say a word is the user's.
+pub const RECENT_CHARS: usize = 5000;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Preedit {
@@ -993,8 +999,9 @@ impl State {
         recent.push_str(text);
         self.typed.set(self.typed.get() + text.chars().count());
         let n = recent.chars().count();
-        if n > RECENT_CHARS {
-            let (i, _) = recent.char_indices().nth(n - RECENT_CHARS).unwrap();
+        let keep = self.engine.config().recent_chars;
+        if n > keep {
+            let i = recent.char_indices().nth(n - keep).map_or(recent.len(), |(i, _)| i);
             recent.drain(..i);
         }
     }

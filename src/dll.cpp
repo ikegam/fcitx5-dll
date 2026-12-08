@@ -320,6 +320,7 @@ DllCoreConfig DllIMEngine::coreConfig() const {
     cfg.rank_without_context = *config_.rankWithoutContext;
     cfg.learn = *config_.learn;
     cfg.user_weight = *config_.userWeight;
+    cfg.recent_chars = static_cast<uint32_t>(*config_.historyLength);
     return cfg;
 }
 
