@@ -67,6 +67,9 @@ unsafe fn cstr_lossy(p: *const c_char) -> String {
 
 /// A committed candidate, and what to put back if the commit is erased.
 struct Pick {
+    /// The association this pick added (skk-study) and the list it had
+    /// before, to take it back.
+    study: Option<(StudyKey, String, Option<Vec<String>>)>,
     midasi: String,
     okuri: bool,
     text: String,
@@ -77,6 +80,18 @@ struct Pick {
     /// The score weights before this pick taught them.
     weights: rank::Weights,
 }
+
+/// A committed word: its midasi and the candidate.
+type StudyKey = (String, String);
+type StudyMap = std::collections::HashMap<StudyKey, std::collections::HashMap<String, Vec<String>>>;
+
+/// How many commits back skk-study looks for a word it knows.
+const STUDY_BACK: usize = 5;
+/// How many words it keeps for each word and midasi.
+const STUDY_WORDS: usize = 5;
+/// Farther than this many characters from the last commit, a commit says
+/// nothing about it.
+const STUDY_DISTANCE: usize = 30;
 
 /// A candidate list as shown: midasi, okuri-ari, texts in the order
 /// shown, and the user dictionaries' entry before the commit.
@@ -151,6 +166,13 @@ pub struct Config {
     /// Learn from committed text.
     pub learn: bool,
     pub user_weight: f64,
+    /// Keep which word the user chose for a reading right after another
+    /// word (skk-study), and favour it the next time that word came a few
+    /// conversions before.
+    pub study: bool,
+    /// Keep it for plain commits of the first candidate too, as skk-study
+    /// does by default; otherwise only when the user picked another.
+    pub study_first: bool,
 }
 
 impl Default for Config {
@@ -165,6 +187,8 @@ impl Default for Config {
             rank: RankOptions::default(),
             learn: true,
             user_weight: 4.0,
+            study: false,
+            study_first: false,
         }
     }
 }
@@ -213,6 +237,9 @@ pub struct Engine {
     /// recent first (saved as `choices.txt` next to the learned model).
     choices: RefCell<std::collections::HashMap<String, Vec<String>>>,
     choices_dirty: Cell<bool>,
+    /// skk-study's associations: for a word committed (midasi, text), what
+    /// the user chose next for each midasi, most recent first.
+    study: RefCell<StudyMap>,
     /// Log every reordering (DLL_TRACE set when the engine starts).
     trace: bool,
     /// A context that holds the dictionaries, used to save them.
@@ -301,6 +328,7 @@ impl Engine {
             trace: std::env::var_os("DLL_TRACE").is_some(),
             choices: RefCell::new(load_choices(&choices_file)),
             choices_dirty: Cell::new(false),
+            study: RefCell::new(StudyMap::new()),
             saver: RefCell::new(None),
         });
         engine.reload_dictionaries();
@@ -440,6 +468,45 @@ impl Engine {
             None => choices.remove(midasi),
         };
         self.choices_dirty.set(true);
+    }
+
+    /// What the user chose for `midasi` after one of the last commits,
+    /// newest first: the first commit that has something wins.
+    fn study_for(&self, recent: &std::collections::VecDeque<(StudyKey, usize)>, midasi: &str) -> Vec<String> {
+        let study = self.study.borrow();
+        recent
+            .iter()
+            .take(STUDY_BACK)
+            .find_map(|(key, _)| study.get(key).and_then(|m| m.get(midasi)).cloned())
+            .unwrap_or_default()
+    }
+
+    /// Keep that `text` was chosen for `midasi` after `key`. Returns what
+    /// the list was before.
+    fn associate(&self, key: &StudyKey, midasi: &str, text: &str) -> Option<Vec<String>> {
+        let mut study = self.study.borrow_mut();
+        let list = study.entry(key.clone()).or_default().entry(midasi.to_string()).or_default();
+        let before = (!list.is_empty()).then(|| list.clone());
+        list.retain(|t| t != text);
+        list.insert(0, text.to_string());
+        list.truncate(STUDY_WORDS);
+        before
+    }
+
+    fn unassociate(&self, key: &StudyKey, midasi: &str, before: Option<Vec<String>>) {
+        let mut study = self.study.borrow_mut();
+        let Some(m) = study.get_mut(key) else { return };
+        match before {
+            Some(list) => {
+                m.insert(midasi.to_string(), list);
+            }
+            None => {
+                m.remove(midasi);
+                if m.is_empty() {
+                    study.remove(key);
+                }
+            }
+        }
     }
 
     /// The recorded choices for a midasi (for tests).
@@ -817,6 +884,12 @@ pub struct State {
     /// memory only, and never shared: what was typed in one window says
     /// little about another, and the context must not cross over.
     recent: RefCell<String>,
+    /// Characters added to the history so far, to tell how far apart two
+    /// commits are.
+    typed: Cell<usize>,
+    /// The last conversions committed here, newest first, with where the
+    /// history ended after each (skk-study looks back at them).
+    commits: RefCell<std::collections::VecDeque<(StudyKey, usize)>>,
 }
 
 impl State {
@@ -847,6 +920,8 @@ impl State {
             last_scores: RefCell::new(Vec::new()),
             last_shown: RefCell::new(Vec::new()),
             recent: RefCell::new(String::new()),
+            typed: Cell::new(0),
+            commits: RefCell::new(std::collections::VecDeque::new()),
         });
         unsafe {
             let cb: unsafe extern "C" fn(*mut SkkCandidateList, gpointer) = on_populated;
@@ -916,6 +991,7 @@ impl State {
     pub fn remember(&self, text: &str) {
         let mut recent = self.recent.borrow_mut();
         recent.push_str(text);
+        self.typed.set(self.typed.get() + text.chars().count());
         let n = recent.chars().count();
         if n > RECENT_CHARS {
             let (i, _) = recent.char_indices().nth(n - RECENT_CHARS).unwrap();
@@ -1046,6 +1122,13 @@ impl State {
             }
             self.engine.restore_entry(&p.midasi, p.okuri, &p.text, &p.entry);
             self.engine.unchoose(&p.midasi, p.choices);
+            if let Some((key, midasi, before)) = p.study {
+                self.engine.unassociate(&key, &midasi, before);
+            }
+            let mut commits = self.commits.borrow_mut();
+            if commits.front().is_some_and(|(k, _)| k.0 == p.midasi && k.1 == p.text) {
+                commits.pop_front();
+            }
             if self.engine.weights.replace(p.weights) != p.weights {
                 self.engine.weights_dirty.set(true);
             }
@@ -1082,6 +1165,7 @@ impl State {
             Some((
                 i,
                 Pick {
+                    study: None,
                     midasi,
                     okuri,
                     text: text.clone(),
@@ -1097,7 +1181,27 @@ impl State {
         // learning it would only let DLL reinforce its own mistakes. A
         // conversion is learned when the user picked something else.
         let proposal_taken = matches!(picked, Some((0, _)));
-        if let Some((i, p)) = &picked {
+        let mut picked = picked;
+        if let Some((i, p)) = &mut picked {
+            let cfg = self.engine.config();
+            if cfg.study && self.learning.get() {
+                // skk-study: the word committed just before, if close
+                // enough, is what this choice goes with.
+                let key = (p.midasi.clone(), p.text.clone());
+                let prev = self.commits.borrow().front().cloned();
+                if let Some((prev, at)) = prev {
+                    if (*i > 0 || cfg.study_first)
+                        && prev != key
+                        && self.typed.get().saturating_sub(at) < STUDY_DISTANCE
+                    {
+                        let before = self.engine.associate(&prev, &p.midasi, &p.text);
+                        p.study = Some((prev, p.midasi.clone(), before));
+                    }
+                }
+                let mut commits = self.commits.borrow_mut();
+                commits.push_front((key, self.typed.get() + out.chars().count()));
+                commits.truncate(STUDY_BACK);
+            }
             if self.learning.get() {
                 self.engine.score_pick(*i, &self.shown_scores());
                 if *i > 0 {
@@ -1275,6 +1379,11 @@ impl State {
             let midasi_full = cstr_lossy(skk_candidate_get_midasi(items[0]));
             let system = self.engine.lookup_dicts(&midasi_full, okuri_entry, false);
             let chosen = self.engine.user_choices(&midasi_full, okuri_entry, &system);
+            let study = if self.engine.config().study {
+                self.engine.study_for(&self.commits.borrow(), &midasi_full)
+            } else {
+                Vec::new()
+            };
             // The midasi is the reading, with the okuri's consonant at the
             // end for okuri-ari entries (かわk).
             let midasi = cstr_lossy(skk_candidate_get_midasi(items[0]));
@@ -1299,6 +1408,7 @@ impl State {
                 reading: &reading,
                 recent: &recent,
                 chosen: &chosen,
+                study: &study,
                 system: &system,
                 starts: self.engine.starts.as_ref(),
                 heads: self.engine.heads.as_ref(),

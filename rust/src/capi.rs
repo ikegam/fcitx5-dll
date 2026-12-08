@@ -55,6 +55,7 @@ unsafe fn config_from(c: &DllCoreConfig) -> Config {
         },
         learn: c.learn,
         user_weight: c.user_weight,
+        ..Config::default()
     }
 }
 

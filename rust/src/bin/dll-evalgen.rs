@@ -2,10 +2,13 @@
 //! choose for (a reading with two or more candidates in the dictionary)
 //! becomes one conversion, with the text before it as context and the word
 //! the text really has as the answer. The output feeds `examples/convert`.
+//! With `--offsets`, each case also says where its word starts in TEXT
+//! (`line:character`, both from 0), for `examples/replay`, which types the
+//! text through in order.
 //!
 //! ```text
 //! iconv -f euc-jp -t utf-8 /usr/share/skk/SKK-JISYO.L > jisyo.utf8
-//! dll-evalgen -d ipadic/system.dic -k jisyo.utf8 [-n 4000] [--every 7] TEXT... > cases.tsv
+//! dll-evalgen -d ipadic/system.dic -k jisyo.utf8 [-n 4000] [--every 7] [--offsets] TEXT... > cases.tsv
 //! ```
 //!
 //! Nouns are typed as their reading and SPC (研究の + K i k a n SPC →
@@ -136,6 +139,7 @@ fn load_dict(path: &PathBuf) -> std::io::Result<HashMap<String, Vec<String>>> {
 
 fn main() -> ExitCode {
     let (mut dic, mut jisyo, mut limit, mut every) = (None, None, 4000usize, 7usize);
+    let mut offsets = false;
     let mut inputs = Vec::new();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -143,12 +147,13 @@ fn main() -> ExitCode {
             "-d" => dic = args.next().map(PathBuf::from),
             "-k" => jisyo = args.next().map(PathBuf::from),
             "-n" => limit = args.next().and_then(|v| v.parse().ok()).unwrap_or(limit),
+            "--offsets" => offsets = true,
             "--every" => every = args.next().and_then(|v| v.parse().ok()).unwrap_or(every).max(1),
             _ => inputs.push(PathBuf::from(a)),
         }
     }
     let (Some(dic), Some(jisyo)) = (dic, jisyo) else {
-        eprintln!("usage: dll-evalgen -d system.dic -k SKK-JISYO.utf8 [-n N] [--every K] TEXT...");
+        eprintln!("usage: dll-evalgen -d system.dic -k SKK-JISYO.utf8 [-n N] [--every K] [--offsets] TEXT...");
         return ExitCode::FAILURE;
     };
     let dict = load_dict(&jisyo).expect("SKK dictionary");
@@ -161,7 +166,7 @@ fn main() -> ExitCode {
     let (mut seen, mut written) = (0usize, 0usize);
     'files: for input in &inputs {
         let f = BufReader::new(std::fs::File::open(input).expect("input"));
-        for line in f.lines() {
+        for (line_no, line) in f.lines().enumerate() {
             let line = line.expect("read");
             // Japanese prose only: skip lists of names in other scripts.
             let total = line.chars().count().max(1);
@@ -231,7 +236,11 @@ fn main() -> ExitCode {
                 if ctx.contains('\t') || ctx.contains('|') {
                     continue;
                 }
-                writeln!(out, "{ctx}\t{k}\t{expected}").unwrap();
+                if offsets {
+                    writeln!(out, "{ctx}\t{k}\t{expected}\t{line_no}:{}", left.chars().count()).unwrap();
+                } else {
+                    writeln!(out, "{ctx}\t{k}\t{expected}").unwrap();
+                }
                 written += 1;
                 if written >= limit {
                     break 'files;

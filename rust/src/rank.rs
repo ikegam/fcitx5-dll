@@ -36,6 +36,9 @@ pub struct RankOptions {
     /// Shortest candidate (okurigana included, in characters) the cache
     /// counts: a lone kanji turns up inside too many other words.
     pub cache_min_chars: usize,
+    /// Bonus for the word the user chose last for this reading after the
+    /// same word a few conversions back (skk-study's association).
+    pub study_weight: f64,
     /// The lowest evidence a candidate can get from the context, in nats.
     /// A sequence the base text never has after this context is weak
     /// evidence: 色々情報 is missing from Wikipedia (々情 never, 々 alone
@@ -62,6 +65,7 @@ impl Default for RankOptions {
             missing_word_cost: 8000.0,
             cache_weight: 1.0,
             cache_min_chars: 2,
+            study_weight: 2f64.ln(),
             evidence_floor: None,
         }
     }
@@ -84,6 +88,10 @@ pub struct Context<'a> {
     pub recent: &'a str,
     /// What the user chose for this reading before, most recent first.
     pub chosen: &'a [String],
+    /// What the user chose for this reading right after a word they
+    /// committed a few conversions back (as skk-study keeps it), most
+    /// recent first. Empty when nothing was kept for this context.
+    pub study: &'a [String],
     /// The candidates in the system dictionaries' order (empty: use the
     /// list's own order).
     pub system: &'a [String],
@@ -113,7 +121,7 @@ fn head(s: &str, n: usize) -> &str {
 }
 
 /// One candidate's score, by part.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Score {
     pub evidence: f64,
     /// How well the candidate goes with the word before the particle.
@@ -121,6 +129,9 @@ pub struct Score {
     pub frequency: f64,
     pub cache: f64,
     pub chosen: f64,
+    /// The user chose this word for this reading after the same word
+    /// before (skk-study's association).
+    pub study: f64,
     pub prior: f64,
 }
 
@@ -130,7 +141,7 @@ impl Score {
     }
 
     pub fn weighted(&self, w: &Weights) -> f64 {
-        w.evidence * self.evidence + w.link * self.link + w.frequency * self.frequency + self.cache + self.chosen + w.prior * self.prior
+        w.evidence * self.evidence + w.link * self.link + w.frequency * self.frequency + self.cache + self.chosen + self.study + w.prior * self.prior
     }
 }
 
@@ -239,7 +250,7 @@ pub fn scores(
             && !opts.without_context
             && words.map_or(true, |w| w.is_empty())
             && cached.iter().all(|&n| n == 0)
-            && !candidates.iter().any(|c| ctx.chosen.contains(c)))
+            && !candidates.iter().any(|c| ctx.chosen.contains(c) || ctx.study.contains(c)))
     {
         return None;
     }
@@ -319,7 +330,9 @@ pub fn scores(
                 // context (電設 after 電気工事の) says the text is not
                 // theirs, not that the word is wrong: it costs nothing.
                 // Evidence for another candidate still counts.
-                let theirs = cached[i] > 0 || ctx.chosen.contains(&candidates[i]);
+                let theirs = cached[i] > 0
+                    || ctx.chosen.contains(&candidates[i])
+                    || ctx.study.contains(&candidates[i]);
                 let evidence = if theirs { evidence.max(0.0) } else { evidence };
                 let evidence = evidence.max(floor);
                 // A word the user typed lately is theirs, however rare it is
@@ -346,12 +359,26 @@ pub fn scores(
                     }
                     _ => 0.0,
                 };
+                // The user chose this word for this reading after a word
+                // they just committed (skk-study): it loses nothing on
+                // frequency, and the latest such choice gains on top. What
+                // the cache or the choices lifted already is not lifted
+                // twice.
+                let study = match ctx.study.iter().position(|c| c == &candidates[i]) {
+                    Some(j) => {
+                        let lifted = cached[i] > 0 || ctx.chosen.contains(&candidates[i]);
+                        let lift = if lifted { 0.0 } else { top - frequencies[i] };
+                        lift + if j == 0 { opts.study_weight } else { 0.0 }
+                    }
+                    None => 0.0,
+                };
                 Score {
                     evidence,
                     link,
                     frequency: frequencies[i],
                     cache,
                     chosen,
+                    study,
                     prior: -opts.prior_weight * ((1 + dict_rank(i)) as f64).ln(),
                 }
             })
@@ -399,8 +426,8 @@ mod tests {
 
     #[test]
     fn a_lost_conversion_moves_the_weights_toward_the_pick() {
-        let proposed = Score { evidence: 2.0, link: 0.0, frequency: -1.0, cache: 0.0, chosen: 0.0, prior: 0.0 };
-        let picked = Score { evidence: 0.5, link: 0.0, frequency: -0.5, cache: 0.0, chosen: 0.0, prior: -0.7 };
+        let proposed = Score { evidence: 2.0, link: 0.0, frequency: -1.0, cache: 0.0, chosen: 0.0, study: 0.0, prior: 0.0 };
+        let picked = Score { evidence: 0.5, link: 0.0, frequency: -0.5, cache: 0.0, chosen: 0.0, study: 0.0, prior: -0.7 };
         let mut w = Weights::default();
         w.learn(&picked, &[proposed]);
         assert!(w.evidence < 0.5 && w.frequency > 1.0 && w.prior < 1.0, "{w:?}");
@@ -418,8 +445,8 @@ mod tests {
     #[test]
     fn one_pick_moves_the_weights_a_little_however_far_apart_the_scores() {
         // The proposal had context evidence the pick lacked by 12 nats.
-        let proposed = Score { evidence: 4.0, link: 0.0, frequency: -1.0, cache: 0.0, chosen: 0.0, prior: 0.0 };
-        let picked = Score { evidence: -8.0, link: 0.0, frequency: -0.5, cache: 0.0, chosen: 0.0, prior: -0.7 };
+        let proposed = Score { evidence: 4.0, link: 0.0, frequency: -1.0, cache: 0.0, chosen: 0.0, study: 0.0, prior: 0.0 };
+        let picked = Score { evidence: -8.0, link: 0.0, frequency: -0.5, cache: 0.0, chosen: 0.0, study: 0.0, prior: -0.7 };
         let before = Weights { evidence: 2.0, ..Weights::default() };
         let mut w = before;
         w.learn(&picked, &[proposed]);
