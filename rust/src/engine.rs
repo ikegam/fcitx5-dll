@@ -65,6 +65,59 @@ unsafe fn cstr_lossy(p: *const c_char) -> String {
     }
 }
 
+/// A committed candidate, and what to put back if the commit is erased.
+struct Pick {
+    midasi: String,
+    okuri: bool,
+    text: String,
+    /// The text committed (the candidate and its okurigana).
+    out: String,
+    entry: UserEntry,
+    choices: Option<Vec<String>>,
+}
+
+/// A candidate list as shown: midasi, okuri-ari, texts in the order
+/// shown, and the user dictionaries' entry before the commit.
+type ShownList = (String, bool, Vec<String>, UserEntry);
+
+/// A midasi's candidates in each writable dictionary.
+type UserEntry = Vec<(GObj<SkkDict>, Vec<GObj<SkkCandidate>>)>;
+
+/// The candidates `dict` has for `midasi`, in order.
+unsafe fn lookup_candidates(
+    dict: &GObj<SkkDict>,
+    midasi: &CStr,
+    okuri: bool,
+) -> Vec<GObj<SkkCandidate>> {
+    let mut n: c_int = 0;
+    let arr = skk_dict_lookup(dict.as_ptr(), midasi.as_ptr(), okuri as gboolean, &mut n);
+    if arr.is_null() {
+        return Vec::new();
+    }
+    let out = (0..n.max(0) as usize)
+        .filter_map(|i| GObj::from_full(*arr.add(i)))
+        .collect();
+    g_free(arr.cast());
+    out
+}
+
+/// A new candidate with the same fields (a null annotation stays null).
+unsafe fn copy_candidate(c: *mut SkkCandidate) -> Option<GObj<SkkCandidate>> {
+    let field = |p: *const c_char| (!p.is_null()).then(|| CStr::from_ptr(p).to_owned());
+    let midasi = field(skk_candidate_get_midasi(c));
+    let text = field(skk_candidate_get_text(c));
+    let annotation = field(skk_candidate_get_annotation(c));
+    let output = field(skk_candidate_get_output(c));
+    let ptr = |s: &Option<CString>| s.as_ref().map_or(ptr::null(), |s| s.as_ptr());
+    GObj::from_full(skk_candidate_new(
+        ptr(&midasi),
+        skk_candidate_get_okuri(c),
+        ptr(&text),
+        ptr(&annotation),
+        ptr(&output),
+    ))
+}
+
 /// Owns a string allocated by GLib.
 unsafe fn take_gstring(p: *mut c_char) -> String {
     let s = cstr_lossy(p);
@@ -362,16 +415,18 @@ impl Engine {
         self.choices_dirty.set(true);
     }
 
-    /// Undo [`Self::choose`] (the pick was erased right away).
-    fn unchoose(&self, midasi: &str, text: &str) {
+    /// Undo [`Self::choose`] (the pick was erased right away): the list
+    /// goes back to what it was before, `None` meaning there was none.
+    fn unchoose(&self, midasi: &str, before: Option<Vec<String>>) {
         let mut choices = self.choices.borrow_mut();
-        if let Some(list) = choices.get_mut(midasi) {
-            list.retain(|t| t != text);
-            if list.is_empty() {
-                choices.remove(midasi);
-            }
-            self.choices_dirty.set(true);
+        if choices.get(midasi) == before.as_ref() {
+            return;
         }
+        match before {
+            Some(list) => choices.insert(midasi.to_string(), list),
+            None => choices.remove(midasi),
+        };
+        self.choices_dirty.set(true);
     }
 
     /// The recorded choices for a midasi (for tests).
@@ -387,30 +442,110 @@ impl Engine {
         self.paths.user_model.with_file_name("choices.txt")
     }
 
-    /// Take a candidate back out of the writable (user) dictionaries.
-    fn forget_choice(&self, midasi: &str, okuri: bool, text: &str) {
-        self.dicts_dirty.set(true);
+    /// The entry for this midasi in each writable (user) dictionary, as it
+    /// is now: what [`Self::restore_entry`] puts back.
+    fn user_entry(&self, midasi: &str, okuri: bool) -> UserEntry {
         let midasi = cstring(midasi);
+        let mut out = Vec::new();
         for dict in self.dicts.borrow().iter() {
             unsafe {
                 if skk_dict_get_read_only(dict.as_ptr()) != 0 {
                     continue;
                 }
-                let mut n: c_int = 0;
-                let arr =
-                    skk_dict_lookup(dict.as_ptr(), midasi.as_ptr(), okuri as gboolean, &mut n);
-                if arr.is_null() {
+                let copies = lookup_candidates(dict, &midasi, okuri)
+                    .iter()
+                    .filter_map(|c| copy_candidate(c.as_ptr()))
+                    .collect();
+                out.push((dict.clone(), copies));
+            }
+        }
+        out
+    }
+
+    /// libskk's candidate list holds the user dictionaries' own candidate
+    /// objects, so rewriting the list in place would rewrite the user
+    /// dictionaries too (their order, and words from the system
+    /// dictionaries written over the user's). Give them copies of their
+    /// entry, the same in order and annotations, before the list is
+    /// reordered.
+    fn detach_user_entry(&self, midasi: &str, okuri: bool) {
+        let midasi_c = cstring(midasi);
+        for dict in self.dicts.borrow().iter() {
+            unsafe {
+                if skk_dict_get_read_only(dict.as_ptr()) != 0 {
                     continue;
                 }
-                for i in 0..n.max(0) as usize {
-                    let c = *arr.add(i);
-                    if cstr_lossy(skk_candidate_get_text(c)) == text {
-                        skk_dict_purge_candidate(dict.as_ptr(), c);
-                    }
-                    g_object_unref(c.cast());
+                let now = lookup_candidates(dict, &midasi_c, okuri);
+                let copies: Vec<_> = now.iter().filter_map(|c| copy_candidate(c.as_ptr())).collect();
+                if copies.len() != now.len() {
+                    continue;
                 }
-                g_free(arr.cast());
+                for c in &now {
+                    skk_dict_purge_candidate(dict.as_ptr(), c.as_ptr());
+                }
+                // libskk puts a new candidate first: add from the end.
+                for c in copies.iter().rev() {
+                    skk_dict_select_candidate(dict.as_ptr(), c.as_ptr());
+                }
             }
+        }
+    }
+
+    /// The commit of `text` for `midasi` is taken back: put the user
+    /// dictionaries back as they were before it. A word the commit added
+    /// goes; a word that was there already (learned earlier, registered,
+    /// carried over from SKK) stays, in its old place and with its
+    /// annotation.
+    fn restore_entry(&self, midasi: &str, okuri: bool, text: &str, before: &UserEntry) {
+        let midasi_c = cstring(midasi);
+        let dicts = self.dicts.borrow();
+        for (dict, old) in before {
+            // Dictionaries reloaded in between: these are gone.
+            if !dicts.iter().any(|d| d.as_ptr() == dict.as_ptr()) {
+                continue;
+            }
+            unsafe {
+                let now = lookup_candidates(dict, &midasi_c, okuri);
+                let texts = |v: &[GObj<SkkCandidate>]| -> Vec<String> {
+                    v.iter()
+                        .map(|c| cstr_lossy(skk_candidate_get_text(c.as_ptr())))
+                        .collect()
+                };
+                let (old_texts, now_texts) = (texts(old), texts(&now));
+                if old_texts == now_texts {
+                    continue;
+                }
+                self.dicts_dirty.set(true);
+                if !old_texts.iter().any(|t| t == text) {
+                    // New with this commit: only it goes.
+                    for (c, t) in now.iter().zip(&now_texts) {
+                        if t == text {
+                            skk_dict_purge_candidate(dict.as_ptr(), c.as_ptr());
+                        }
+                    }
+                    continue;
+                }
+                let mut a = old_texts.clone();
+                let mut b = now_texts.clone();
+                a.sort();
+                b.sort();
+                if a != b {
+                    // Something else changed the entry since (a later
+                    // commit): leave it rather than undo that too.
+                    continue;
+                }
+                // Only the order changed: rebuild the entry as it was.
+                // libskk puts a new candidate first, so add from the end.
+                for c in &now {
+                    skk_dict_purge_candidate(dict.as_ptr(), c.as_ptr());
+                }
+                for c in old.iter().rev() {
+                    skk_dict_select_candidate(dict.as_ptr(), c.as_ptr());
+                }
+            }
+        }
+        if self.trace {
+            log(&format!("trace: restored user entry {midasi:?}"));
         }
     }
 
@@ -686,11 +821,12 @@ pub struct State {
     /// conversion that the user deletes must not be learned).
     pending: RefCell<Option<(String, String)>>,
     /// The candidate list shown last: (midasi, okuri-ari, texts in the
-    /// order shown).
-    last_list: RefCell<Option<(String, bool, Vec<String>)>>,
-    /// The candidate behind the last commit and the text committed. Erased
-    /// right away, it is taken back out of the user dictionary.
-    last_pick: RefCell<Option<(String, bool, String, String)>>,
+    /// order shown, the user dictionaries' entry before the commit).
+    last_list: RefCell<Option<ShownList>>,
+    /// The candidate behind the last commit. Erased right away, it is
+    /// taken back: the user dictionary and the choices go back to what
+    /// they were.
+    last_pick: RefCell<Option<Pick>>,
     /// Scores of the last reordering, in dictionary order (for debugging).
     last_scores: RefCell<Vec<(String, rank::Score)>>,
     /// The candidates last shown, in order (scored or not).
@@ -871,23 +1007,23 @@ impl State {
             .last_pick
             .borrow()
             .as_ref()
-            .is_some_and(|p| p.3 == text)
+            .is_some_and(|p| p.out == text)
         {
             self.take_back_pick();
         }
     }
 
-    /// The last commit was erased: take its candidate back out of the user
-    /// dictionary, where libskk put it, so the mistake does not come first
-    /// next time.
+    /// The last commit was erased: undo what libskk and DLL recorded for
+    /// it, so the mistake does not come first next time. Only the commit
+    /// is undone: a word the user dictionary had before stays.
     fn take_back_pick(&self) {
         let pick = self.last_pick.borrow_mut().take();
-        if let Some((midasi, okuri, text, _)) = pick {
+        if let Some(p) = pick {
             if self.engine.trace {
-                log(&format!("trace: take back {text:?} for {midasi:?}"));
+                log(&format!("trace: take back {:?} for {:?}", p.text, p.midasi));
             }
-            self.engine.forget_choice(&midasi, okuri, &text);
-            self.engine.unchoose(&midasi, &text);
+            self.engine.restore_entry(&p.midasi, p.okuri, &p.text, &p.entry);
+            self.engine.unchoose(&p.midasi, p.choices);
         }
     }
 
@@ -910,31 +1046,42 @@ impl State {
         // Which candidate this was: the longest one the output starts with
         // (the output adds the okurigana).
         let list = self.last_list.borrow_mut().take();
-        let picked = list.and_then(|(m, o, texts)| {
-            texts
+        let picked = list.and_then(|(midasi, okuri, texts, entry)| {
+            let (i, text) = texts
                 .iter()
                 .enumerate()
                 .filter(|(_, t)| out.starts_with(t.as_str()))
-                .max_by_key(|(_, t)| t.len())
-                .map(|(i, t)| (i, (m, o, t.clone(), out.clone())))
+                .max_by_key(|(_, t)| t.len())?;
+            let choices = self.engine.choices.borrow().get(&midasi).cloned();
+            Some((
+                i,
+                Pick {
+                    midasi,
+                    okuri,
+                    text: text.clone(),
+                    out: out.clone(),
+                    entry,
+                    choices,
+                },
+            ))
         });
         // Taking DLL's first proposal says little (the user may not have
         // looked, or not minded), and the model already predicted it;
         // learning it would only let DLL reinforce its own mistakes. A
         // conversion is learned when the user picked something else.
         let proposal_taken = matches!(picked, Some((0, _)));
-        if let Some((i, (midasi, _, text, _))) = &picked {
+        if let Some((i, p)) = &picked {
             if self.learning.get() {
                 self.engine.score_pick(*i, &self.shown_scores());
                 if *i > 0 {
-                    self.engine.choose(midasi, text);
+                    self.engine.choose(&p.midasi, &p.text);
                 }
             }
         }
         if self.engine.trace {
             log(&format!(
                 "trace: commit {out:?} pick {:?}",
-                picked.as_ref().map(|(i, p)| (i, &p.2))
+                picked.as_ref().map(|(i, p)| (i, &p.text))
             ));
         }
         *self.last_pick.borrow_mut() = picked.map(|(_, p)| p);
@@ -1166,26 +1313,38 @@ impl State {
                 }
             }
             // As shown: the first is what DLL proposed.
+            let reordered = order.iter().enumerate().any(|(i, &j)| i != j);
+            if reordered {
+                self.engine.detach_user_entry(&midasi_full, okuri_entry);
+            }
+            let entry = self.engine.user_entry(&midasi_full, okuri_entry);
             *self.last_list.borrow_mut() = Some((
                 midasi_full,
                 okuri_entry,
                 order.iter().map(|&j| texts[j].clone()).collect(),
+                entry,
             ));
-            if order.iter().enumerate().any(|(i, &j)| i != j) {
-                let fields: Vec<[CString; 3]> = order
+            if reordered {
+                // No annotation stays none: an empty one would be written
+                // to the user dictionary as a bare `;`.
+                let fields: Vec<(CString, Option<CString>, CString)> = order
                     .iter()
                     .map(|&j| {
                         let c = items[j];
-                        [
+                        let annotation = skk_candidate_get_annotation(c);
+                        (
                             cstring(&cstr_lossy(skk_candidate_get_text(c))),
-                            cstring(&cstr_lossy(skk_candidate_get_annotation(c))),
+                            (!annotation.is_null()).then(|| cstring(&cstr_lossy(annotation))),
                             cstring(&cstr_lossy(skk_candidate_get_output(c))),
-                        ]
+                        )
                     })
                     .collect();
-                for (c, [text, annotation, output]) in items.iter().zip(&fields) {
+                for (c, (text, annotation, output)) in items.iter().zip(&fields) {
                     skk_candidate_set_text(*c, text.as_ptr());
-                    skk_candidate_set_annotation(*c, annotation.as_ptr());
+                    skk_candidate_set_annotation(
+                        *c,
+                        annotation.as_ref().map_or(ptr::null(), |a| a.as_ptr()),
+                    );
                     skk_candidate_set_output(*c, output.as_ptr());
                 }
             }

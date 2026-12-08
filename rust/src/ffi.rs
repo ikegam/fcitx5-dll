@@ -167,8 +167,16 @@ extern "C" {
     ) -> *mut *mut SkkCandidate;
     pub fn skk_dict_get_read_only(dict: *mut SkkDict) -> gboolean;
     pub fn skk_dict_purge_candidate(dict: *mut SkkDict, c: *mut SkkCandidate) -> gboolean;
+    pub fn skk_dict_select_candidate(dict: *mut SkkDict, c: *mut SkkCandidate) -> gboolean;
 
     // Candidate
+    pub fn skk_candidate_new(
+        midasi: *const c_char,
+        okuri: gboolean,
+        text: *const c_char,
+        annotation: *const c_char,
+        output: *const c_char,
+    ) -> *mut SkkCandidate;
     pub fn skk_candidate_get_midasi(c: *mut SkkCandidate) -> *const c_char;
     pub fn skk_candidate_get_okuri(c: *mut SkkCandidate) -> gboolean;
     pub fn skk_candidate_get_text(c: *mut SkkCandidate) -> *const c_char;

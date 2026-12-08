@@ -418,3 +418,81 @@ fn saves_are_batched() {
     f.engine.save();
     assert!(choices.exists() && weights.exists());
 }
+
+/// An engine over the fixture's files, with `user_dict` as the user
+/// dictionary.
+fn with_user_dict(f: &Fixture, okuri_ari: &str, okuri_nasi: &str) -> Rc<Engine> {
+    std::fs::write(
+        f.dir.join("user.dict"),
+        format!(";; okuri-ari entries.\n{okuri_ari};; okuri-nasi entries.\n{okuri_nasi}"),
+    )
+    .unwrap();
+    Engine::new(
+        Paths {
+            fcitx_config_dir: f.dir.clone(),
+            dictionary_list: Some(f.dir.join("dictionary_list")),
+            base_models: vec![f.dir.join("dll/base.ngram")],
+            user_model: f.dir.join("dll/none.ngram"),
+            word_models: vec![],
+        },
+        Config::default(),
+    )
+}
+
+#[test]
+fn erasing_a_pick_keeps_words_the_user_dictionary_had() {
+    // 革 was in the user dictionary (from SKK, with an annotation) before
+    // this commit: erasing the commit puts the entry back as it was.
+    let f = fixture("keep", CORPUS);
+    let engine = with_user_dict(&f, "", "かわ /皮/革;なめし-/\n");
+    let state = State::new(engine.clone());
+    assert_eq!(pick(&state, "合成", "K a w a SPC", "革"), "革");
+    state.process_key(0xff08, 0);
+    engine.save();
+    let dict = std::fs::read_to_string(f.dir.join("user.dict")).unwrap();
+    assert!(dict.contains("かわ /皮/革;なめし-/\n"), "{dict}");
+}
+
+#[test]
+fn erasing_a_pick_keeps_earlier_choices() {
+    let f = fixture("rechoose", "期間。期間中。この期間。期間限定。");
+    let state = State::new(f.engine.clone());
+    assert_eq!(pick(&state, "", "K i k a n SPC", "器官"), "器官");
+    assert_eq!(pick(&state, "", "K i k a n SPC", "機関"), "機関");
+    let before = f.engine.choices_for("きかん");
+    assert_eq!(before, vec!["機関".to_string(), "器官".to_string()]);
+    // 器官 again, erased right away: it stays a choice the user made before.
+    assert_eq!(pick(&state, "", "K i k a n SPC", "器官"), "器官");
+    state.process_key(0xff08, 0);
+    assert_eq!(f.engine.choices_for("きかん"), before);
+}
+
+#[test]
+fn reordering_adds_no_empty_annotations() {
+    let f = fixture("noann", CORPUS);
+    let state = State::new(f.engine.clone());
+    assert_eq!(convert(&state, "喉が", "K a w a K u"), "渇く");
+    f.engine.save();
+    let dict = std::fs::read_to_string(f.dir.join("user.dict")).unwrap();
+    assert!(dict.contains("/渇/"), "{dict}");
+    assert!(!dict.contains(";/"), "{dict}");
+}
+
+
+#[test]
+fn reordering_leaves_the_user_dictionary_alone() {
+    // libskk's candidate list holds the user dictionary's own candidates:
+    // reordering the list must not rewrite them.
+    let f = fixture("shared", CORPUS);
+    let engine = with_user_dict(&f, "かわk /乾;dry/渇;thirsty/\n", "");
+    let state = State::new(engine.clone());
+    state.set_surrounding(Some(("喉が".into(), String::new())));
+    state.process_keys("K a w a K u");
+    assert_eq!(state.candidates()[0].text, "渇");
+    state.reset();
+    // Something else is committed, so the user dictionary is written.
+    assert_eq!(convert(&state, "", "K e n k y u u SPC"), "研究");
+    engine.save();
+    let dict = std::fs::read_to_string(f.dir.join("user.dict")).unwrap();
+    assert!(dict.contains("かわk /乾;dry/渇;thirsty/"), "{dict}");
+}
