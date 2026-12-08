@@ -18,7 +18,7 @@ use std::io::{self, BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: dll-train -o OUTPUT [--order N] [--min-count N] [--max-grams N] [--max-live N] [--text] [FILE...]";
+const USAGE: &str = "usage: dll-train -o OUTPUT [--order N] [--min-count N] [--max-grams N] [--max-live N] [--continuations] [--text] [FILE...]";
 
 fn main() -> ExitCode {
     match run() {
@@ -37,6 +37,7 @@ fn run() -> Result<(), String> {
     let mut max_grams = 3_000_000usize;
     let mut max_live = 30_000_000usize;
     let mut text = false;
+    let mut continuations = false;
     let mut inputs = Vec::new();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -67,6 +68,7 @@ fn run() -> Result<(), String> {
                     .map_err(|_| "bad --max-live".to_string())?
             }
             "--text" => text = true,
+            "--continuations" => continuations = true,
             "-h" | "--help" => {
                 println!("{USAGE}");
                 return Ok(());
@@ -111,7 +113,11 @@ fn run() -> Result<(), String> {
     }
     let before = model.len();
     model.prune(min_count);
+    let follow = continuations.then(|| model.continuations());
     model.limit(max_grams);
+    if let Some(follow) = &follow {
+        model.set_continuations(follow);
+    }
     let saved = if text {
         model.save(&output)
     } else {

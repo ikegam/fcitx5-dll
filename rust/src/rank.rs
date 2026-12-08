@@ -44,7 +44,10 @@ pub struct RankOptions {
     /// 強い石 never occurs where 強い意志 does. At -4 the 5,000 conversions
     /// generated from Wikinews and Wikibooks gain 52 and the hand-checked
     /// ones lose none; at 0 and -1 the first gain more but those lose four.
-    pub evidence_floor: f64,
+    /// `None` chooses by the base model: -3 when it knows how many
+    /// characters follow each history (the evidence is better calibrated
+    /// then), -4 when it does not.
+    pub evidence_floor: Option<f64>,
 }
 
 impl Default for RankOptions {
@@ -59,7 +62,7 @@ impl Default for RankOptions {
             missing_word_cost: 8000.0,
             cache_weight: 1.0,
             cache_min_chars: 2,
-            evidence_floor: -4.0,
+            evidence_floor: None,
         }
     }
 }
@@ -222,6 +225,9 @@ pub fn scores(
         return None;
     }
     let right = head(ctx.right, opts.max_right);
+    let floor = opts
+        .evidence_floor
+        .unwrap_or(if lm.has_continuations() { -3.0 } else { -4.0 });
     let weight = 1.0 - opts.frequency_discount;
     let words = words.filter(|w| !w.is_empty());
     let frequency = |word: &str| -> f64 {
@@ -286,7 +292,7 @@ pub fn scores(
                 // Evidence for another candidate still counts.
                 let theirs = cached[i] > 0 || ctx.chosen.contains(&candidates[i]);
                 let evidence = if theirs { evidence.max(0.0) } else { evidence };
-                let evidence = evidence.max(opts.evidence_floor);
+                let evidence = evidence.max(floor);
                 // A word the user typed lately is theirs, however rare it is
                 // in general: it loses nothing on frequency, and gains a
                 // little for each time it was seen.
@@ -443,7 +449,7 @@ mod tests {
         let m = lm(&text);
         let cands = c(&["城宝", "情報"]);
         let ctx = Context { left: "色々", ..Default::default() };
-        let unbounded = RankOptions { evidence_floor: f64::NEG_INFINITY, ..Default::default() };
+        let unbounded = RankOptions { evidence_floor: Some(f64::NEG_INFINITY), ..Default::default() };
         let s = scores(&m, None, &cands, &ctx, &unbounded).unwrap();
         assert!(s[1].evidence < -4.0, "{s:?}");
         let s = scores(&m, None, &cands, &ctx, &RankOptions::default()).unwrap();

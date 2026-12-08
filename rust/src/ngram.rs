@@ -45,6 +45,11 @@ const BACKOFF: f64 = 0.4;
 /// Pseudo-count that pulls a context's estimate toward the context-free one.
 const SMOOTHING: f64 = 10.0;
 
+/// Marks the keys that hold how many different characters follow a
+/// history ([`NgramCounts::set_continuations`]). A control character: text
+/// never has it.
+pub const CONTINUATIONS: char = '\u{1}';
+
 /// Read-only counts in the compact binary layout.
 #[derive(Debug, Clone)]
 struct Compact {
@@ -278,6 +283,41 @@ impl NgramCounts {
         self.map_mut().insert(key.into(), value);
     }
 
+    /// How many different characters follow each history (a gram minus its
+    /// last character), counting the grams kept now.
+    pub fn continuations(&self) -> HashMap<String, u32> {
+        let mut out: HashMap<String, u32> = HashMap::new();
+        for (g, _) in self.sorted() {
+            if g.starts_with(CONTINUATIONS) {
+                continue;
+            }
+            if let Some((i, _)) = g.char_indices().last().filter(|&(i, _)| i > 0) {
+                *out.entry(g[..i].to_string()).or_default() += 1;
+            }
+        }
+        out
+    }
+
+    /// Store the number of different characters that follow each history
+    /// still in the table, under [`CONTINUATIONS`] + the history.
+    pub fn set_continuations(&mut self, counts: &HashMap<String, u32>) {
+        let grams = self.map_mut();
+        let keep: Vec<(String, u32)> = counts
+            .iter()
+            .filter(|(h, _)| grams.contains_key(h.as_str()))
+            .map(|(h, &n)| (format!("{CONTINUATIONS}{h}"), n))
+            .collect();
+        for (k, n) in keep {
+            grams.insert(k.into(), n);
+        }
+    }
+
+    /// The number of different characters seen after `h`, when the table
+    /// keeps it (0 when it does not).
+    pub fn continuations_of(&self, h: &str) -> u32 {
+        self.count(&format!("{CONTINUATIONS}{h}"))
+    }
+
     /// Keep at most `max` grams: all unigrams, then the most frequent.
     pub fn limit(&mut self, max: usize) {
         let grams = self.map_mut();
@@ -473,6 +513,12 @@ impl LanguageModel {
         self.base.order.max(self.user.order)
     }
 
+    /// Whether the base model knows how many different characters follow
+    /// its histories (`dll-train --continuations`).
+    pub fn has_continuations(&self) -> bool {
+        self.base.continuations_of("の") > 0
+    }
+
     fn count(&self, gram: &str) -> f64 {
         f64::from(self.base.count(gram)) + self.user_weight * f64::from(self.user.count(gram))
     }
@@ -578,7 +624,18 @@ impl LanguageModel {
                 }
                 .max(gc);
                 if hc > 0.0 {
-                    p = (gc + SMOOTHING * p) / (hc + SMOOTHING);
+                    // How far to trust the history: a fixed pseudo-count
+                    // treats every history alike, so a well-seen one that
+                    // never continues with `c` looked like strong evidence
+                    // against it even when it is followed by thousands of
+                    // different characters (々: 48,000 times, 々情 never).
+                    // With the number of different followers (Witten-Bell),
+                    // never seeing `c` after such a history costs little.
+                    let k = match self.base.continuations_of(&h) {
+                        0 => SMOOTHING,
+                        t => f64::from(t),
+                    };
+                    p = (gc + k * p) / (hc + k);
                 }
             }
             gain += p.ln() - own_score;
@@ -594,6 +651,29 @@ impl LanguageModel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_history_followed_by_many_characters_says_little_by_absence() {
+        // 々 is followed by many different characters, never by 情.
+        let mut base = NgramCounts::new(3);
+        let followers = "なとにのはをもがでや人時日年月国城上下中";
+        for (i, c) in followers.chars().enumerate() {
+            for _ in 0..(5 + i * 3) {
+                base.add_text("", &format!("色々{c}。"));
+            }
+        }
+        base.add_text("", "情報。情報。情報。");
+        let plain = LanguageModel::new(base.clone(), NgramCounts::new(3), 4.0);
+        let follow = base.continuations();
+        base.set_continuations(&follow);
+        assert_eq!(base.continuations_of("々"), followers.chars().count() as u32);
+        let wb = LanguageModel::new(base, NgramCounts::new(3), 4.0);
+        assert!(!plain.has_continuations() && wb.has_continuations());
+        let (fixed, diverse) = (plain.association("色々", "情報"), wb.association("色々", "情報"));
+        assert!(fixed < diverse && diverse < 0.0, "{fixed} {diverse}");
+        // What was seen still counts as before.
+        assert!(wb.association("色々", "な") > 0.0);
+    }
 
     #[test]
     fn counts_grams_up_to_order() {

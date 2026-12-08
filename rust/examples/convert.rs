@@ -65,7 +65,7 @@ fn main() {
         config.rank.prior_weight = v;
     }
     if let Some(v) = env("DLL_EVIDENCE_FLOOR") {
-        config.rank.evidence_floor = v;
+        config.rank.evidence_floor = Some(v);
     }
     let dll = Engine::new(paths(vec![model], words), config.clone());
     let plain = Engine::new(paths(vec![], vec![]), config);
