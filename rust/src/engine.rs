@@ -212,10 +212,6 @@ pub struct Engine {
     choices_dirty: Cell<bool>,
     /// Log every reordering (DLL_TRACE set when the engine starts).
     trace: bool,
-    /// What the user typed lately, across all input contexts (and so
-    /// across applications): committed text and direct input, minus what
-    /// was erased with BackSpace. Kept in memory only.
-    recent: RefCell<String>,
     /// A context that holds the dictionaries, used to save them.
     saver: RefCell<Option<GObj<SkkContext>>>,
 }
@@ -289,7 +285,6 @@ impl Engine {
             trace: std::env::var_os("DLL_TRACE").is_some(),
             choices: RefCell::new(load_choices(&choices_file)),
             choices_dirty: Cell::new(false),
-            recent: RefCell::new(String::new()),
             saver: RefCell::new(None),
         });
         engine.reload_dictionaries();
@@ -632,38 +627,6 @@ impl Engine {
         self.user_dirty.set(true);
     }
 
-    /// Add typed text to the recent history.
-    pub fn remember(&self, text: &str) {
-        let mut recent = self.recent.borrow_mut();
-        recent.push_str(text);
-        let n = recent.chars().count();
-        if n > RECENT_CHARS {
-            let (i, _) = recent.char_indices().nth(n - RECENT_CHARS).unwrap();
-            recent.drain(..i);
-        }
-    }
-
-    /// Mark a break in the history (focus moved): the text before it is no
-    /// longer the immediate context, but still counts for the cache.
-    fn break_recent(&self) {
-        if !self.recent.borrow().ends_with('\n') && !self.recent.borrow().is_empty() {
-            self.remember("\n");
-        }
-    }
-
-    /// The application deleted a character before the cursor.
-    fn forget_last(&self) {
-        let mut recent = self.recent.borrow_mut();
-        if !recent.ends_with('\n') {
-            recent.pop();
-        }
-    }
-
-    /// The recent history (for the cache model and as context).
-    pub fn recent(&self) -> String {
-        self.recent.borrow().clone()
-    }
-
     pub fn model_stats(&self) -> (usize, usize) {
         let lm = self.lm.borrow();
         (lm.base.len(), lm.user.len())
@@ -791,9 +754,7 @@ const AUTO_START_HENKAN_KEYWORDS: &[&str] = &[
 /// Least time between saves fcitx5 asks for ([`Engine::save_soon`]).
 const SAVE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(600);
 
-/// How much committed text a state remembers as context when the
-/// application does not report surrounding text.
-/// Characters of recent typing kept across applications.
+/// Characters of recent typing each input context keeps.
 pub const RECENT_CHARS: usize = 1000;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -833,6 +794,13 @@ pub struct State {
     last_scores: RefCell<Vec<(String, rank::Score)>>,
     /// The candidates last shown, in order (scored or not).
     last_shown: RefCell<Vec<String>>,
+    /// What the user typed lately in this input context (one application
+    /// window: fcitx5 gives each its own): committed text and direct
+    /// input, minus what was erased with BackSpace. The cache counts it,
+    /// and it is the context where the application reports none. Kept in
+    /// memory only, and never shared: what was typed in one window says
+    /// little about another, and the context must not cross over.
+    recent: RefCell<String>,
 }
 
 impl State {
@@ -862,6 +830,7 @@ impl State {
             last_pick: RefCell::new(None),
             last_scores: RefCell::new(Vec::new()),
             last_shown: RefCell::new(Vec::new()),
+            recent: RefCell::new(String::new()),
         });
         unsafe {
             let cb: unsafe extern "C" fn(*mut SkkCandidateList, gpointer) = on_populated;
@@ -920,11 +889,43 @@ impl State {
     }
 
     /// Forget the context (focus moved elsewhere). What was committed last
-    /// stayed, so it is learned now.
+    /// stayed, so it is learned now. The history stays as it is: it is this
+    /// window's own, and focus comes back to where it left off.
     pub fn clear_context(&self) {
         self.settle_pending();
-        self.engine.break_recent();
         *self.surrounding.borrow_mut() = None;
+    }
+
+    /// Add typed text to the recent history.
+    pub fn remember(&self, text: &str) {
+        let mut recent = self.recent.borrow_mut();
+        recent.push_str(text);
+        let n = recent.chars().count();
+        if n > RECENT_CHARS {
+            let (i, _) = recent.char_indices().nth(n - RECENT_CHARS).unwrap();
+            recent.drain(..i);
+        }
+    }
+
+    /// Mark a break in the history (the cursor moved): the text before it
+    /// is no longer the immediate context, but still counts for the cache.
+    fn break_recent(&self) {
+        if !self.recent.borrow().ends_with('\n') && !self.recent.borrow().is_empty() {
+            self.remember("\n");
+        }
+    }
+
+    /// The application deleted a character before the cursor.
+    fn forget_last(&self) {
+        let mut recent = self.recent.borrow_mut();
+        if !recent.ends_with('\n') {
+            recent.pop();
+        }
+    }
+
+    /// This window's recent history (for the cache model and as context).
+    pub fn recent(&self) -> String {
+        self.recent.borrow().clone()
     }
 
     fn left_context(&self) -> String {
@@ -932,7 +933,7 @@ impl State {
         // report it empty: then what the user typed lately is the context.
         match self.surrounding.borrow().as_ref() {
             Some((before, _)) if !before.is_empty() => before.clone(),
-            _ => self.engine.recent(),
+            _ => self.recent(),
         }
     }
 
@@ -963,7 +964,7 @@ impl State {
                 // into a sentence typed earlier): the end of the history is
                 // no longer what is before the cursor. No context is safer
                 // than a wrong one; the cache still sees the history.
-                self.engine.break_recent();
+                self.break_recent();
             }
             consumed
         }
@@ -977,7 +978,7 @@ impl State {
             self.pending.borrow_mut().take();
             self.take_back_pick();
             if keysym == KEY_BACKSPACE && self.learning.get() {
-                self.engine.forget_last();
+                self.forget_last();
             }
             return;
         }
@@ -991,7 +992,7 @@ impl State {
             _ => None,
         };
         if let Some(c) = c {
-            self.engine.remember(c.encode_utf8(&mut [0; 4]));
+            self.remember(c.encode_utf8(&mut [0; 4]));
         }
     }
 
@@ -1104,7 +1105,7 @@ impl State {
             *self.pending.borrow_mut() = Some((self.left_context(), out.clone()));
         }
         if self.learning.get() {
-            self.engine.remember(&out);
+            self.remember(&out);
         }
         // The application will report the new text on the next key; until
         // then keep our copy in step.
@@ -1254,7 +1255,7 @@ impl State {
             };
             let left = self.left_context();
             let right = self.right_context();
-            let recent = self.engine.recent();
+            let recent = self.recent();
             let midasi_full = cstr_lossy(skk_candidate_get_midasi(items[0]));
             let system = self.engine.lookup_dicts(&midasi_full, okuri_entry, false);
             let chosen = self.engine.user_choices(&midasi_full, okuri_entry, &system);

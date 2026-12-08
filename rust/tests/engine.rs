@@ -177,23 +177,62 @@ fn moving_the_cursor_drops_the_history_context() {
     );
 }
 
-/// Another application: a fresh state on the same engine, no context.
-fn elsewhere(f: &Fixture) -> String {
-    let other = State::new(f.engine.clone());
-    other.set_surrounding(Some((String::new(), String::new())));
+/// Later in the same window, in a place whose surrounding text says
+/// nothing: only the cache can tell.
+fn later(state: &State) -> String {
+    state.set_surrounding(Some((" ".into(), String::new())));
+    state.process_keys("C-j"); // back to hiragana
     // Looking must not add to the history itself.
-    other.set_learning(false);
-    other.process_keys("K i k a n SPC RET");
-    other.take_output().unwrap_or_default()
+    state.set_learning(false);
+    state.process_keys("K i k a n SPC RET");
+    let out = state.take_output().unwrap_or_default();
+    state.set_learning(true);
+    out
 }
 
 #[test]
-fn recent_words_come_first_in_other_applications() {
+fn recent_words_come_first_later_in_the_same_window() {
     let f = fixture("cache", CORPUS);
-    assert_eq!(elsewhere(&f), "期間");
     let state = State::new(f.engine.clone());
+    assert_ne!(later(&state), "器官");
     assert_eq!(pick(&state, "呼吸", "K i k a n SPC", "器官"), "器官");
-    assert_eq!(elsewhere(&f), "器官");
+    assert_eq!(later(&state), "器官");
+}
+
+#[test]
+fn recent_words_stay_in_their_window() {
+    // Another application (another input context) has its own history.
+    // (What the user picked over DLL's proposal counts everywhere; typed
+    // text only where it was typed.)
+    let f = fixture("cache-apart", CORPUS);
+    let state = State::new(f.engine.clone());
+    state.process_keys("l");
+    for c in "器官".chars() {
+        state.process_key(0x100_0000 + c as u32, 0);
+    }
+    assert_eq!(later(&state), "器官");
+    let other = State::new(f.engine.clone());
+    assert_eq!(other.recent(), "");
+    assert_ne!(later(&other), "器官");
+}
+
+#[test]
+fn the_context_waits_while_focus_is_elsewhere() {
+    // A terminal reports no surrounding text: after focus comes back, what
+    // was typed there before is still the context.
+    let f = fixture("cache-focus", CORPUS);
+    let state = State::new(f.engine.clone());
+    state.set_surrounding(Some((String::new(), String::new())));
+    state.process_keys("K e n k y u u SPC RET");
+    assert_eq!(state.take_output().as_deref(), Some("研究"));
+    state.clear_context();
+    state.set_surrounding(Some((String::new(), String::new())));
+    state.process_keys("K i k a n SPC");
+    let scores = state.last_scores();
+    assert!(
+        scores.iter().any(|(_, s)| s.evidence != 0.0),
+        "研究 is still the context: {scores:?}"
+    );
 }
 
 #[test]
@@ -203,7 +242,7 @@ fn erased_words_do_not_count_as_recent() {
     assert_eq!(pick(&state, "呼吸", "K i k a n SPC", "器官"), "器官");
     state.process_key(0xff08, 0);
     state.process_key(0xff08, 0);
-    assert_eq!(elsewhere(&f), "期間");
+    assert_ne!(later(&state), "器官");
 }
 
 #[test]
@@ -215,7 +254,7 @@ fn private_fields_are_not_remembered() {
     for c in "器官".chars() {
         state.process_key(0x100_0000 + c as u32, 0);
     }
-    assert_eq!(elsewhere(&f), "期間");
+    assert_eq!(state.recent(), "");
 }
 
 #[test]
@@ -227,12 +266,8 @@ fn direct_input_counts_as_recent() {
     for c in "器官".chars() {
         state.process_key(0x100_0000 + c as u32, 0);
     }
-    assert!(
-        f.engine.recent().ends_with("器官"),
-        "{:?}",
-        f.engine.recent()
-    );
-    assert_eq!(elsewhere(&f), "器官");
+    assert!(state.recent().ends_with("器官"), "{:?}", state.recent());
+    assert_eq!(later(&state), "器官");
 }
 
 #[test]
