@@ -272,7 +272,7 @@ cd build && ctest --output-on-failure
 
 ベースモデルは一般的な日本語の文章から数えた文字n-gramです。置いておくと、使い始めから文脈が効きます。置かなくても動き、確定した文から少しずつ学習します。
 
-モデルはDLLに同梱していません。パック済みの4つの表（約28MB）を[dll-models](https://github.com/ikegam/dll-models/releases/latest)で配っているので、`~/.local/share/fcitx5/dll/`（全ユーザー向けなら`/usr/share/fcitx5/dll/`）に置いて`fcitx5 -r -d`してください。表はWikipedia由来の部分がCC BY-SA 4.0、単語コスト（`words.bin`）がMozcとIPAdicの条件です。
+モデルはDLLに同梱していません。パック済みの5つの表（約45MB）を[dll-models](https://github.com/ikegam/dll-models/releases/latest)で配っているので、`~/.local/share/fcitx5/dll/`（全ユーザー向けなら`/usr/share/fcitx5/dll/`）に置いて`fcitx5 -r -d`してください。表はWikipedia由来の部分がCC BY-SA 4.0、単語コスト（`words.bin`）がMozcとIPAdicの条件です。
 
 自分で作るときは、次の手順で作って`~/.local/share/fcitx5/dll/base.ngram`などに置きます。
 
