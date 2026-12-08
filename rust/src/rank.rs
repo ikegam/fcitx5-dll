@@ -36,6 +36,15 @@ pub struct RankOptions {
     /// Shortest candidate (okurigana included, in characters) the cache
     /// counts: a lone kanji turns up inside too many other words.
     pub cache_min_chars: usize,
+    /// The lowest evidence a candidate can get from the context, in nats.
+    /// A sequence the base text never has after this context is weak
+    /// evidence: 色々情報 is missing from Wikipedia (々情 never, 々 alone
+    /// 48,000 times), 代々城主 is not (々城 9 times), and that alone gave
+    /// 情報 -12 to 城宝's -4.6. Absence still counts down to the floor:
+    /// 強い石 never occurs where 強い意志 does. At -4 the 5,000 conversions
+    /// generated from Wikinews and Wikibooks gain 52 and the hand-checked
+    /// ones lose none; at 0 and -1 the first gain more but those lose four.
+    pub evidence_floor: f64,
 }
 
 impl Default for RankOptions {
@@ -50,6 +59,7 @@ impl Default for RankOptions {
             missing_word_cost: 8000.0,
             cache_weight: 1.0,
             cache_min_chars: 2,
+            evidence_floor: -4.0,
         }
     }
 }
@@ -276,6 +286,7 @@ pub fn scores(
                 // Evidence for another candidate still counts.
                 let theirs = cached[i] > 0 || ctx.chosen.contains(&candidates[i]);
                 let evidence = if theirs { evidence.max(0.0) } else { evidence };
+                let evidence = evidence.max(opts.evidence_floor);
                 // A word the user typed lately is theirs, however rare it is
                 // in general: it loses nothing on frequency, and gains a
                 // little for each time it was seen.
@@ -422,6 +433,21 @@ mod tests {
         };
         assert!(evidence(&[]) < 0.0);
         assert_eq!(evidence(&c(&["電設"])), 0.0);
+    }
+
+    #[test]
+    fn a_sequence_never_seen_costs_at_most_the_floor() {
+        // 々 is followed by many things, by 城 now and then (代々城主),
+        // never by 情: that alone must not sink 情報 below a rare word.
+        let text = "代々城主。".to_string() + &"色々な話。人々の声。".repeat(500) + "情報。情報。情報。城宝。";
+        let m = lm(&text);
+        let cands = c(&["城宝", "情報"]);
+        let ctx = Context { left: "色々", ..Default::default() };
+        let unbounded = RankOptions { evidence_floor: f64::NEG_INFINITY, ..Default::default() };
+        let s = scores(&m, None, &cands, &ctx, &unbounded).unwrap();
+        assert!(s[1].evidence < -4.0, "{s:?}");
+        let s = scores(&m, None, &cands, &ctx, &RankOptions::default()).unwrap();
+        assert_eq!(s[1].evidence, -4.0, "{s:?}");
     }
 
     #[test]

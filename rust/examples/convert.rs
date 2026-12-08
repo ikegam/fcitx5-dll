@@ -9,7 +9,7 @@
 //! order, and the dictionary's own order for comparison; with expected
 //! answers, also how many each got first. No learning happens.
 //!
-//! `DLL_DISCOUNT` and `DLL_PRIOR` override the ranking parameters;
+//! `DLL_DISCOUNT`, `DLL_PRIOR` and `DLL_EVIDENCE_FLOOR` override the ranking parameters;
 //! `DLL_USER` loads a learned model (read only), `DLL_USER_DICT` a copy of
 //! an SKK user dictionary, `DLL_WORDS` a word table,
 //! and `DLL_EXPLAIN` prints each candidate's score by part. A left context written
@@ -63,6 +63,9 @@ fn main() {
     }
     if let Some(v) = env("DLL_PRIOR") {
         config.rank.prior_weight = v;
+    }
+    if let Some(v) = env("DLL_EVIDENCE_FLOOR") {
+        config.rank.evidence_floor = v;
     }
     let dll = Engine::new(paths(vec![model], words), config.clone());
     let plain = Engine::new(paths(vec![], vec![]), config);
