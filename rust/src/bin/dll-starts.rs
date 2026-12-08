@@ -35,11 +35,26 @@ fn has_kanji(s: &str) -> bool {
     s.chars().any(|c| !stem(c.encode_utf8(&mut [0; 4])).is_empty())
 }
 
+/// Where a word starts that SKK would convert (kanji or katakana first),
+/// as `BEFORE<TAB>BOUNDARY+START`: the two characters before it and the
+/// first two of the text from there, for `dll-train --with-context`.
+fn word_start(line: &str, at: usize) -> Option<String> {
+    let start: String = line[at..].chars().take(2).collect();
+    let first = start.chars().next()?;
+    if !(matches!(first, '\u{30A1}'..='\u{30FA}') || !stem(first.encode_utf8(&mut [0; 4])).is_empty()) {
+        return None;
+    }
+    let before: Vec<char> = line[..at].chars().rev().take(2).collect();
+    let before: String = before.into_iter().rev().collect();
+    Some(format!("{before}\t{}{start}", dll::ngram::BOUNDARY))
+}
+
 fn count_line(
     worker: &mut vibrato::tokenizer::worker::Worker,
     line: &str,
     starts: &mut StartCounter,
     links: &mut LinkCounter,
+    windows: &mut Option<Vec<String>>,
 ) {
     worker.reset_sentence(line);
     worker.tokenize();
@@ -51,6 +66,9 @@ fn count_line(
         })
         .collect();
     for (i, &(surface, f, at)) in toks.iter().enumerate() {
+        if let Some(w) = windows.as_mut().and_then(|w| word_start(line, at).map(|s| (w, s))) {
+            w.0.push(w.1);
+        }
         let next = if is_verb(f) {
             let Some(v) = base_key(f) else { continue };
             starts.add(&line[..at], &v);
@@ -97,16 +115,18 @@ fn main() -> ExitCode {
     let mut dict: Option<PathBuf> = None;
     let mut output: Option<PathBuf> = None;
     let mut links_output: Option<PathBuf> = None;
+    let mut windows_output: Option<PathBuf> = None;
     let mut min_count = 2;
     let mut max_live: usize = 6_000_000;
     let mut inputs = Vec::new();
     let mut args = std::env::args().skip(1);
-    let usage = "usage: dll-starts -d system.dic -o OUTPUT [-l LINKS] [-m MIN_COUNT] [--max-live N] TEXT...";
+    let usage = "usage: dll-starts -d system.dic -o OUTPUT [-l LINKS] [-w WORD_STARTS.txt] [-m MIN_COUNT] [--max-live N] TEXT...";
     while let Some(a) = args.next() {
         match a.as_str() {
             "-d" => dict = args.next().map(PathBuf::from),
             "-o" => output = args.next().map(PathBuf::from),
             "-l" => links_output = args.next().map(PathBuf::from),
+            "-w" => windows_output = args.next().map(PathBuf::from),
             "--max-live" => max_live = args.next().and_then(|m| m.parse().ok()).unwrap_or(max_live),
             "-m" => min_count = args.next().and_then(|m| m.parse().ok()).unwrap_or(2),
             "-h" | "--help" => {
@@ -133,19 +153,38 @@ fn main() -> ExitCode {
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
     let (tx, rx) = mpsc::sync_channel::<Vec<String>>(threads * 2);
     let rx = Arc::new(Mutex::new(rx));
+    let windows_file = match &windows_output {
+        Some(p) => match std::fs::File::create(p) {
+            Ok(f) => Some(Arc::new(Mutex::new(std::io::BufWriter::new(f)))),
+            Err(e) => {
+                eprintln!("dll-starts: {}: {e}", p.display());
+                return ExitCode::FAILURE;
+            }
+        },
+        None => None,
+    };
     let workers: Vec<_> = (0..threads)
         .map(|_| {
+            let windows_file = windows_file.clone();
             let tokenizer = Arc::clone(&tokenizer);
             let rx = Arc::clone(&rx);
             std::thread::spawn(move || {
                 let mut worker = tokenizer.new_worker();
                 let mut starts = StartCounter::default();
                 let mut links = LinkCounter::default();
+                let mut windows = windows_file.as_ref().map(|_| Vec::new());
                 loop {
                     let batch = rx.lock().unwrap().recv();
                     let Ok(batch) = batch else { break };
                     for line in &batch {
-                        count_line(&mut worker, line, &mut starts, &mut links);
+                        count_line(&mut worker, line, &mut starts, &mut links, &mut windows);
+                    }
+                    if let (Some(f), Some(w)) = (&windows_file, windows.as_mut()) {
+                        use std::io::Write;
+                        let mut f = f.lock().unwrap();
+                        for l in w.drain(..) {
+                            writeln!(f, "{l}").unwrap();
+                        }
                     }
                     // Each worker keeps at most max_live entries per table.
                     starts.trim(max_live);

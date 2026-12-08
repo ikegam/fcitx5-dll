@@ -18,7 +18,7 @@ use std::io::{self, BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: dll-train -o OUTPUT [--order N] [--min-count N] [--max-grams N] [--max-live N] [--continuations] [--text] [FILE...]";
+const USAGE: &str = "usage: dll-train -o OUTPUT [--order N] [--min-count N] [--max-grams N] [--max-live N] [--continuations] [--with-context] [--text] [FILE...]";
 
 fn main() -> ExitCode {
     match run() {
@@ -38,6 +38,7 @@ fn run() -> Result<(), String> {
     let mut max_live = 30_000_000usize;
     let mut text = false;
     let mut continuations = false;
+    let mut with_context = false;
     let mut inputs = Vec::new();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -69,6 +70,7 @@ fn run() -> Result<(), String> {
             }
             "--text" => text = true,
             "--continuations" => continuations = true,
+            "--with-context" => with_context = true,
             "-h" | "--help" => {
                 println!("{USAGE}");
                 return Ok(());
@@ -97,7 +99,12 @@ fn run() -> Result<(), String> {
         };
         for line in reader.split(b'\n') {
             let line = line.map_err(|e| format!("{input}: {e}"))?;
-            model.add_text("", &String::from_utf8_lossy(&line));
+            let line = String::from_utf8_lossy(&line);
+            // CONTEXT<TAB>TEXT: only grams ending in TEXT are counted.
+            match line.split_once('\t').filter(|_| with_context) {
+                Some((context, text)) => model.add_text(context, text),
+                None => model.add_text("", &line),
+            }
             lines += 1;
             if model.len() > max_live {
                 model.prune(early_cut);

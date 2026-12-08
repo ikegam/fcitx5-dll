@@ -203,6 +203,9 @@ pub struct Engine {
     record: Cell<[u64; 3]>,
     /// Where verbs start (starts.bin next to the word table).
     starts: Option<WordStarts>,
+    /// How words start after a few characters (heads.ngram next to the
+    /// word table).
+    heads: Option<LanguageModel>,
     /// Word links (links.bin next to the word table).
     links: Option<WordLinks>,
     user_dirty: Cell<bool>,
@@ -257,6 +260,18 @@ impl Engine {
                     .map_err(|e| log(&format!("failed to load {}: {e}", p.display())))
                     .ok()
             });
+        let heads = words_path
+            .map(|p| p.with_file_name("heads.ngram"))
+            .filter(|p| p.exists())
+            .and_then(|p| {
+                NgramCounts::load(&p)
+                    .map_err(|e| log(&format!("failed to load {}: {e}", p.display())))
+                    .ok()
+            })
+            .map(|t| {
+                let order = t.order();
+                LanguageModel::new(t, NgramCounts::new(order), 0.0)
+            });
         let links = words_path
             .map(|p| p.with_file_name("links.bin"))
             .filter(|p| p.exists())
@@ -277,6 +292,7 @@ impl Engine {
             lm: RefCell::new(lm),
             words,
             starts,
+            heads,
             links,
             user_dirty: Cell::new(false),
             dicts_dirty: Cell::new(false),
@@ -1285,6 +1301,7 @@ impl State {
                 chosen: &chosen,
                 system: &system,
                 starts: self.engine.starts.as_ref(),
+                heads: self.engine.heads.as_ref(),
                 links: self.engine.links.as_ref(),
             };
             let opts = self.engine.config().rank;

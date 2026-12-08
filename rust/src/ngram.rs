@@ -50,6 +50,11 @@ const SMOOTHING: f64 = 10.0;
 /// never has it.
 pub const CONTINUATIONS: char = '\u{1}';
 
+/// Marks where a word starts, in a table of word starts
+/// (`dll-starts -w`, `dll-train --with-context`): the history before it
+/// is what came before a word, and the characters after it begin one.
+pub const BOUNDARY: char = '\u{2}';
+
 /// Read-only counts in the compact binary layout.
 #[derive(Debug, Clone)]
 struct Compact {

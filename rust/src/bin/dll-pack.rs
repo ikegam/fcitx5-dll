@@ -1,4 +1,5 @@
-//! Pack DLL's tables (base.ngram, words.bin, starts.bin, links.bin) into
+//! Pack DLL's tables (base.ngram, heads.ngram, words.bin, starts.bin,
+//! links.bin) into
 //! the small read-only format of [`dll::packed`]: counts found by a hash of
 //! the key, without the keys.
 //!
@@ -375,6 +376,8 @@ fn pack_one(args: &Args, name: &str, opts: Options) -> Result<(), String> {
     let all = table.entries();
     let sel = match name {
         "base.ngram" => select_base(args, &all, table.total()),
+        // Already cut to size by dll-train --max-grams.
+        "heads.ngram" => Selection::new(all.len()),
         "words.bin" => select_words(args, &all),
         "starts.bin" => select_starts(args, &all),
         _ => select_links(args, &all),
@@ -416,6 +419,7 @@ fn run(args: &Args) -> Result<(), String> {
         scale: Scale::Log,
     };
     pack_one(args, "base.ngram", base)?;
+    pack_one(args, "heads.ngram", base)?;
     pack_one(args, "words.bin", linear)?;
     pack_one(args, "starts.bin", log)?;
     pack_one(args, "links.bin", log)?;

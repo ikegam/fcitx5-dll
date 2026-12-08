@@ -91,6 +91,9 @@ pub struct Context<'a> {
     pub starts: Option<&'a WordStarts>,
     /// Which word follows a word and a particle.
     pub links: Option<&'a WordLinks>,
+    /// How words start after a few characters: counted only where a word
+    /// starts, so 々城 from 代々城主 is not taken for 城 inside a word.
+    pub heads: Option<&'a LanguageModel>,
 }
 
 fn tail(s: &str, n: usize) -> &str {
@@ -299,8 +302,18 @@ pub fn scores(
                     };
                     t.evidence(f, &next)
                 });
-                let evidence = start.unwrap_or_else(|| lm.association(left, word))
-                    + lm.association(word, right);
+                // SKK marks where the word starts: ask how words start
+                // after this context, when the table knows.
+                let into = || match ctx.heads {
+                    Some(h) if !left.is_empty() => {
+                        // Against how words start anywhere: only what this
+                        // context adds.
+                        let b = crate::ngram::BOUNDARY;
+                        h.association(&format!("{left}{b}"), word) - h.association(&b.to_string(), word)
+                    }
+                    _ => lm.association(left, word),
+                };
+                let evidence = start.unwrap_or_else(into) + lm.association(word, right);
                 // A word the user picked for this reading, or typed lately,
                 // is theirs. That the general text rarely has it after this
                 // context (電設 after 電気工事の) says the text is not
@@ -427,6 +440,26 @@ mod tests {
 
     fn c(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn a_pair_seen_only_inside_words_says_nothing_where_a_word_starts() {
+        // 来図 is common, but only inside 未来図: a word that starts after
+        // 未来 is 像 in the table of word starts.
+        let m = lm(&"未来図。".repeat(20));
+        let mut heads = NgramCounts::new(4);
+        for _ in 0..50 {
+            heads.add_text("未来", "\u{2}像");
+            heads.add_text("地", "\u{2}図");
+            heads.add_text("銅", "\u{2}像");
+        }
+        let heads = LanguageModel::new(heads, NgramCounts::new(4), 0.0);
+        let cands = c(&["図", "像"]);
+        let ctx = Context { left: "未来", ..Default::default() };
+        let opts = RankOptions::default();
+        assert_eq!(rank(&m, None, &cands, &ctx, &opts), vec![0, 1]);
+        let ctx = Context { heads: Some(&heads), ..ctx };
+        assert_eq!(rank(&m, None, &cands, &ctx, &opts), vec![1, 0]);
     }
 
     #[test]
