@@ -269,6 +269,13 @@ pub fn scores(
                 });
                 let evidence = start.unwrap_or_else(|| lm.association(left, word))
                     + lm.association(word, right);
+                // A word the user picked for this reading, or typed lately,
+                // is theirs. That the general text rarely has it after this
+                // context (電設 after 電気工事の) says the text is not
+                // theirs, not that the word is wrong: it costs nothing.
+                // Evidence for another candidate still counts.
+                let theirs = cached[i] > 0 || ctx.chosen.contains(&candidates[i]);
+                let evidence = if theirs { evidence.max(0.0) } else { evidence };
                 // A word the user typed lately is theirs, however rare it is
                 // in general: it loses nothing on frequency, and gains a
                 // little for each time it was seen.
@@ -397,6 +404,24 @@ mod tests {
             rank(&m, None, &cands, &ctx, &RankOptions::default()),
             vec![0, 1]
         );
+    }
+
+    #[test]
+    fn the_users_own_word_loses_nothing_on_rare_context() {
+        // の is followed by many things, never by 電設: the general text
+        // counts against it, unless it is the user's word.
+        let m = lm("工事の現場。工事の資格。工事の費用。工事の日程。電設会社。電設業。");
+        let cands = c(&["伝説", "電設"]);
+        let evidence = |chosen: &[String]| {
+            let ctx = Context {
+                left: "工事の",
+                chosen,
+                ..Default::default()
+            };
+            scores(&m, None, &cands, &ctx, &RankOptions::default()).unwrap()[1].evidence
+        };
+        assert!(evidence(&[]) < 0.0);
+        assert_eq!(evidence(&c(&["電設"])), 0.0);
     }
 
     #[test]
