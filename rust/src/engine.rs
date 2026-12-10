@@ -77,8 +77,6 @@ struct Pick {
     out: String,
     entry: UserEntry,
     choices: Option<Vec<String>>,
-    /// The score weights before this pick taught them.
-    weights: rank::Weights,
 }
 
 /// A committed word: its midasi and the candidate.
@@ -228,7 +226,7 @@ pub struct Engine {
     /// The weights or the record changed since the last save.
     weights_dirty: Cell<bool>,
     last_save: Cell<Option<std::time::Instant>>,
-    /// Score weights learned from corrections (weights.txt).
+    /// Score weights: the defaults, or what weights.txt sets.
     weights: Cell<rank::Weights>,
     /// Conversions committed, those where DLL's first was right, and extra
     /// space presses (how far down the pick was), as kept in weights.txt.
@@ -433,16 +431,11 @@ impl Engine {
     }
 
     /// A conversion was committed with the candidate shown at `index`:
-    /// keep the record, and if DLL lost, learn from it.
-    fn score_pick(&self, index: usize, shown: &[rank::Score]) {
+    /// keep the record.
+    fn score_pick(&self, index: usize) {
         self.weights_dirty.set(true);
         let [n, first, extra] = self.record.get();
         self.record.set([n + 1, first + u64::from(index == 0), extra + index as u64]);
-        if index > 0 && index < shown.len() {
-            let mut w = self.weights.get();
-            w.learn(&shown[index], &shown[..index]);
-            self.weights.set(w);
-        }
     }
 
     /// How DLL has done: conversions, first-candidate hits, extra presses.
@@ -822,6 +815,11 @@ fn load_choices(path: &std::path::Path) -> std::collections::HashMap<String, Vec
         .collect()
 }
 
+/// A candidate with no letter, kana or kanji in it: ↑, 〜, ※, ○.
+fn is_symbol(text: &str) -> bool {
+    !text.chars().any(char::is_alphanumeric)
+}
+
 /// Log to standard error, or to the file `DLL_TRACE` names when it is a
 /// path (fcitx5 run as a daemon drops standard error).
 fn log(msg: &str) {
@@ -891,8 +889,6 @@ pub struct State {
     last_pick: RefCell<Option<Pick>>,
     /// Scores of the last reordering, in dictionary order (for debugging).
     last_scores: RefCell<Vec<(String, rank::Score)>>,
-    /// The candidates last shown, in order (scored or not).
-    last_shown: RefCell<Vec<String>>,
     /// What the user typed lately in this input context (one application
     /// window: fcitx5 gives each its own): committed text and direct
     /// input, minus what was erased with BackSpace. The cache counts it,
@@ -934,7 +930,6 @@ impl State {
             last_list: RefCell::new(None),
             last_pick: RefCell::new(None),
             last_scores: RefCell::new(Vec::new()),
-            last_shown: RefCell::new(Vec::new()),
             recent: RefCell::new(String::new()),
             typed: Cell::new(0),
             commits: RefCell::new(std::collections::VecDeque::new()),
@@ -1159,9 +1154,6 @@ impl State {
             if commits.front().is_some_and(|(k, _)| k.0 == p.midasi && k.1 == p.text) {
                 commits.pop_front();
             }
-            if self.engine.weights.replace(p.weights) != p.weights {
-                self.engine.weights_dirty.set(true);
-            }
         }
     }
 
@@ -1191,7 +1183,6 @@ impl State {
                 .filter(|(_, t)| out.starts_with(t.as_str()))
                 .max_by_key(|(_, t)| t.len())?;
             let choices = self.engine.choices.borrow().get(&midasi).cloned();
-            let weights = self.engine.weights.get();
             Some((
                 i,
                 Pick {
@@ -1202,7 +1193,6 @@ impl State {
                     out: out.clone(),
                     entry,
                     choices,
-                    weights,
                 },
             ))
         });
@@ -1233,8 +1223,11 @@ impl State {
                 commits.truncate(STUDY_BACK);
             }
             if self.learning.get() {
-                self.engine.score_pick(*i, &self.shown_scores());
-                if *i > 0 {
+                self.engine.score_pick(*i);
+                // A symbol picked by its name (↑ for うえ, ○ for まる) is
+                // no choice of word: kept, it would come before 上 and 丸
+                // in every context.
+                if *i > 0 && !is_symbol(&p.text) {
                     self.engine.choose(&p.midasi, &p.text);
                 }
             }
@@ -1271,16 +1264,6 @@ impl State {
 
     /// How the last candidate list was scored, in dictionary order. Empty
     /// when it was left alone.
-    /// The scores of the candidates last shown, in the order shown.
-    fn shown_scores(&self) -> Vec<rank::Score> {
-        let scores = self.last_scores.borrow();
-        self.last_shown
-            .borrow()
-            .iter()
-            .filter_map(|t| scores.iter().find(|(s, _)| s == t).map(|(_, sc)| *sc))
-            .collect()
-    }
-
     pub fn last_scores(&self) -> Vec<(String, rank::Score)> {
         self.last_scores.borrow().clone()
     }
@@ -1459,7 +1442,6 @@ impl State {
                 let w = self.engine.weights.get();
                 order.sort_by(|&a, &b| scores[b].weighted(&w).total_cmp(&scores[a].weighted(&w)));
             }
-            *self.last_shown.borrow_mut() = order.iter().map(|&j| texts[j].clone()).collect();
             *self.last_scores.borrow_mut() = scores
                 .map(|s| texts.iter().cloned().zip(s).collect())
                 .unwrap_or_default();

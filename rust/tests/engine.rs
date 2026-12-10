@@ -388,17 +388,15 @@ fn erased_commit_is_not_learned() {
 
 #[test]
 fn ctrl_h_erases_a_pick_like_backspace() {
-    // Ctrl+H is BackSpace in terminals: the pick is taken back, weights
-    // and all.
+    // Ctrl+H is BackSpace in terminals: the pick is taken back.
     let f = fixture("ctrlh", CORPUS);
     let state = State::new(f.engine.clone());
-    let before = f.engine.weights();
     assert_eq!(pick(&state, "合成", "K a w a SPC", "革"), "革");
-    assert_ne!(f.engine.weights(), before, "a pick past the proposal teaches the weights");
+    assert_eq!(f.engine.choices_for("かわ"), vec!["革".to_string()]);
     for _ in 0.."革".chars().count() {
         assert!(!state.process_key(u32::from('h'), 1 << 2), "Ctrl+H goes to the app");
     }
-    assert_eq!(f.engine.weights(), before);
+    assert!(f.engine.choices_for("かわ").is_empty());
     state.set_surrounding(Some(("合成".into(), String::new())));
     assert_eq!(convert(&state, "合成", "K a w a SPC"), "川");
     assert_eq!(f.engine.model_stats().1, 0);
@@ -538,6 +536,17 @@ fn with_user_dict(f: &Fixture, okuri_ari: &str, okuri_nasi: &str) -> Rc<Engine> 
         },
         Config::default(),
     )
+}
+
+#[test]
+fn a_symbol_picked_by_its_name_is_no_choice() {
+    // ○ typed as まる: the user wanted the symbol there, not in place of
+    // 丸 everywhere.
+    let f = fixture("symbol", "丸い。丸。赤い丸。");
+    let engine = with_user_dict(&f, "", "まる /丸/○/\n");
+    let state = State::new(engine.clone());
+    assert_eq!(pick(&state, "", "M a r u SPC", "○"), "○");
+    assert!(engine.choices_for("まる").is_empty());
 }
 
 #[test]

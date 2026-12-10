@@ -153,9 +153,15 @@ impl Score {
     }
 }
 
-/// How much each part of the score counts, learned from the user's
-/// corrections: every time they press space past DLL's proposal, DLL lost,
-/// and that tells which way to move.
+/// How much each part of the score counts: these defaults, or what
+/// weights.txt sets.
+///
+/// They are not learned. A perceptron step at each pick past DLL's
+/// proposal pulled every weight down toward its floor (the pick usually
+/// lost on all of them), leaving the unweighted cache and choices to
+/// decide; typing Wikinews and Wikibooks through (examples/replay, 20,000
+/// conversions each), fixed weights put the right word first 95.67% and
+/// 94.81% of the time against 94.78% and 94.03% learned.
 ///
 /// The context evidence starts at half: at full weight it outvoted the
 /// word costs and the dictionary order on text DLL was not built from
@@ -176,41 +182,6 @@ impl Default for Weights {
             link: 1.0,
             frequency: 1.0,
             prior: 1.0,
-        }
-    }
-}
-
-impl Weights {
-    const RATE: f64 = 0.02;
-    const MIN: f64 = 0.25;
-    const MAX: f64 = 4.0;
-
-    /// The user picked `picked` over the candidates shown above it: a
-    /// perceptron step toward weights that would have put it first. Small
-    /// and bounded, so one odd pick cannot upset the ranking: the step
-    /// follows the difference in scores, but moves the weights by at most
-    /// `RATE` in all (a context never seen differs by several nats, and
-    /// a plain perceptron step would move as much as a dozen ordinary
-    /// picks).
-    pub fn learn(&mut self, picked: &Score, above: &[Score]) {
-        for s in above {
-            if picked.weighted(self) > s.weighted(self) {
-                continue;
-            }
-            let d = [
-                picked.evidence - s.evidence,
-                picked.link - s.link,
-                picked.frequency - s.frequency,
-                picked.prior - s.prior,
-            ];
-            let step = Self::RATE / d.iter().map(|x| x * x).sum::<f64>().sqrt().max(1.0);
-            self.evidence += step * d[0];
-            self.link += step * d[1];
-            self.frequency += step * d[2];
-            self.prior += step * d[3];
-        }
-        for w in [&mut self.evidence, &mut self.link, &mut self.frequency, &mut self.prior] {
-            *w = w.clamp(Self::MIN, Self::MAX);
         }
     }
 }
@@ -453,39 +424,6 @@ pub fn rank(
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_lost_conversion_moves_the_weights_toward_the_pick() {
-        let proposed = Score { evidence: 2.0, link: 0.0, frequency: -1.0, cache: 0.0, chosen: 0.0, study: 0.0, prior: 0.0 };
-        let picked = Score { evidence: 0.5, link: 0.0, frequency: -0.5, cache: 0.0, chosen: 0.0, study: 0.0, prior: -0.7 };
-        let mut w = Weights::default();
-        w.learn(&picked, &[proposed]);
-        assert!(w.evidence < 0.5 && w.frequency > 1.0 && w.prior < 1.0, "{w:?}");
-        // Already ahead: nothing to learn.
-        let before = w;
-        w.learn(&proposed, &[picked]);
-        assert_eq!(w, before);
-        // Bounded however often it happens.
-        for _ in 0..10_000 {
-            w.learn(&picked, &[proposed]);
-        }
-        assert!(w.evidence >= 0.25 && w.frequency <= 4.0, "{w:?}");
-    }
-
-    #[test]
-    fn one_pick_moves_the_weights_a_little_however_far_apart_the_scores() {
-        // The proposal had context evidence the pick lacked by 12 nats.
-        let proposed = Score { evidence: 4.0, link: 0.0, frequency: -1.0, cache: 0.0, chosen: 0.0, study: 0.0, prior: 0.0 };
-        let picked = Score { evidence: -8.0, link: 0.0, frequency: -0.5, cache: 0.0, chosen: 0.0, study: 0.0, prior: -0.7 };
-        let before = Weights { evidence: 2.0, ..Weights::default() };
-        let mut w = before;
-        w.learn(&picked, &[proposed]);
-        let moved = ((w.evidence - before.evidence).powi(2)
-            + (w.link - before.link).powi(2)
-            + (w.frequency - before.frequency).powi(2)
-            + (w.prior - before.prior).powi(2))
-        .sqrt();
-        assert!(w.evidence < before.evidence && moved <= Weights::RATE + 1e-12, "{w:?}");
-    }
     use crate::ngram::NgramCounts;
 
     fn lm(text: &str) -> LanguageModel {
