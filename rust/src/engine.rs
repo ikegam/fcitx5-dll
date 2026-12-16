@@ -191,7 +191,7 @@ impl Default for Config {
             rank: RankOptions::default(),
             learn: true,
             user_weight: 4.0,
-            study: false,
+            study: true,
             study_first: false,
             recent_chars: RECENT_CHARS,
             context_chars: CONTEXT_CHARS,
@@ -1211,6 +1211,7 @@ impl State {
                 let prev = self.commits.borrow().front().cloned();
                 if let Some((prev, at)) = prev {
                     if (*i > 0 || cfg.study_first)
+                        && !is_symbol(&p.text)
                         && prev != key
                         && self.typed.get().saturating_sub(at) < STUDY_DISTANCE
                     {
