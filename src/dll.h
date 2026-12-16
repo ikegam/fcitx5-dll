@@ -121,6 +121,10 @@ FCITX_CONFIGURATION(
     Option<int, IntConstrain> historyLength{
         this, "HistoryLength",
         _("Characters of recent typing kept per window"), 5000,
+        IntConstrain(0, 100000)};
+    Option<int, IntConstrain> contextLength{
+        this, "ContextLength",
+        _("Characters before the cursor counted for recent words"), 1000,
         IntConstrain(0, 100000)};);
 
 class DllIMEngine;

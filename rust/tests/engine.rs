@@ -200,6 +200,31 @@ fn recent_words_come_first_later_in_the_same_window() {
 }
 
 #[test]
+fn recent_words_follow_the_cursor() {
+    // Beside the history, the cache counts the text before the cursor, as
+    // the application reports it: a word there counts though it was never
+    // typed here.
+    let f = fixture("cache-cursor", CORPUS);
+    let state = State::new(f.engine.clone());
+    let at = |state: &State, before: &str| {
+        state.set_surrounding(Some((before.to_string(), String::new())));
+        state.set_learning(false);
+        state.process_keys("K i k a n SPC RET");
+        state.set_learning(true);
+        state.take_output().unwrap_or_default()
+    };
+    let pad = " ".repeat(20);
+    assert_eq!(at(&state, &format!("呼吸器官の話。\n{pad}")), "器官");
+    // Counted no further back than set.
+    f.engine.set_config(Config {
+        context_chars: 10,
+        ..f.engine.config()
+    });
+    let fresh = State::new(f.engine.clone());
+    assert_ne!(at(&fresh, &format!("呼吸器官の話。\n{pad}")), "器官");
+}
+
+#[test]
 fn the_history_keeps_as_many_characters_as_set() {
     let f = fixture("history-length", CORPUS);
     f.engine.set_config(Config {

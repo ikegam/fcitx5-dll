@@ -321,6 +321,7 @@ DllCoreConfig DllIMEngine::coreConfig() const {
     cfg.learn = *config_.learn;
     cfg.user_weight = *config_.userWeight;
     cfg.recent_chars = static_cast<uint32_t>(*config_.historyLength);
+    cfg.context_chars = static_cast<uint32_t>(*config_.contextLength);
     return cfg;
 }
 
@@ -415,6 +416,8 @@ void DllIMState::syncSurrounding() {
     }
     auto cursor = std::min<size_t>(surrounding.cursor(), utf8::length(text));
     auto split = utf8::ncharByteLength(text.begin(), cursor);
+    DLL_DEBUG() << "surrounding: " << cursor << " chars before the cursor, "
+                << utf8::length(text) - cursor << " after";
     dll_state_set_surrounding(core_, text.substr(0, split).c_str(),
                               text.substr(split).c_str());
 }

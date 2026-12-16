@@ -87,9 +87,13 @@ pub struct Context<'a> {
     /// Reading of the word being converted, okurigana included
     /// (`かわく`), for looking candidates up in the word table.
     pub reading: &'a str,
-    /// What the user typed lately, across applications (several hundred
-    /// characters), for the cache model.
+    /// What the user typed lately in this window, for the cache model.
     pub recent: &'a str,
+    /// What the application reports before the cursor (up to the length
+    /// set). The cache counts it in full, beside the last
+    /// [`RankOptions::cache_near_chars`] of `recent`, and takes whichever
+    /// saw a word more often.
+    pub near: &'a str,
     /// What the user chose for this reading before, most recent first.
     pub chosen: &'a [String],
     /// What the user chose for this reading right after a word they
@@ -230,12 +234,19 @@ pub fn scores(
         }
     };
     let near_recent = tail(ctx.recent, opts.cache_near_chars);
+    // The end of the history is what was typed last, wherever the cursor
+    // went since; the text before the cursor is what is around it now,
+    // typed here or not. Either says the word is in use; counted in both
+    // (typing on at the end), it counts once.
     let seen_near = |cand: &String| {
         let word = format!("{cand}{}", ctx.okuri);
-        if word.chars().count() < opts.cache_min_chars || near_recent.is_empty() {
+        if word.chars().count() < opts.cache_min_chars {
             0
         } else {
-            near_recent.matches(word.as_str()).count()
+            near_recent
+                .matches(word.as_str())
+                .count()
+                .max(ctx.near.matches(word.as_str()).count())
         }
     };
     // Seen only further back than the near window: older text has moved on

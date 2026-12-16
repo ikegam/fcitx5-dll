@@ -17,7 +17,8 @@
 //! `DLL_ARMS` picks arms by name (comma-separated; default all):
 //! skk, skk+study, dll, dll+study, dll+study-all.
 //! `DLL_STUDY_WEIGHT` overrides the bonus of the study part, `DLL_RECENT`
-//! the characters of history each window keeps.
+//! the characters of history each window keeps, `DLL_CONTEXT` the
+//! characters before the cursor the cache counts.
 //! `DLL_REPLAY_DIFF` prints, on stderr, each conversion where the arms
 //! disagree on whether the word came first, with each arm's place for it.
 
@@ -26,6 +27,9 @@ use std::collections::{HashMap, VecDeque};
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+
+/// Characters before the cursor the simulated application reports.
+const BEFORE_CHARS: usize = 5000;
 
 struct Case {
     keys: String,
@@ -181,7 +185,8 @@ struct Dll {
     name: String,
     _engine: Rc<Engine>,
     state: Box<State>,
-    /// The text before the cursor (what the application would report).
+    /// The text before the cursor (what the application would report: at
+    /// least the last [`BEFORE_CHARS`] characters).
     before: String,
     dir: PathBuf,
 }
@@ -213,6 +218,9 @@ impl Dll {
         if let Some(n) = std::env::var("DLL_RECENT").ok().and_then(|v| v.parse().ok()) {
             config.recent_chars = n;
         }
+        if let Some(n) = std::env::var("DLL_CONTEXT").ok().and_then(|v| v.parse().ok()) {
+            config.context_chars = n;
+        }
         let engine = Engine::new(
             Paths {
                 fcitx_config_dir: dir.clone(),
@@ -236,8 +244,8 @@ impl Dll {
     fn push_before(&mut self, text: &str) {
         self.before.push_str(text);
         let n = self.before.chars().count();
-        if n > 400 {
-            let (i, _) = self.before.char_indices().nth(n - 200).unwrap();
+        if n > 2 * BEFORE_CHARS {
+            let (i, _) = self.before.char_indices().nth(n - BEFORE_CHARS).unwrap();
             self.before.drain(..i);
         }
     }

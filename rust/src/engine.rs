@@ -176,6 +176,9 @@ pub struct Config {
     /// Characters of recent history each window keeps, for the cache and
     /// as context where the application reports none.
     pub recent_chars: usize,
+    /// Characters before the cursor, as the application reports them, the
+    /// cache counts in full.
+    pub context_chars: usize,
 }
 
 impl Default for Config {
@@ -193,6 +196,7 @@ impl Default for Config {
             study: false,
             study_first: false,
             recent_chars: RECENT_CHARS,
+            context_chars: CONTEXT_CHARS,
         }
     }
 }
@@ -846,6 +850,12 @@ const SAVE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(600);
 /// full; older ones only say a word is the user's.
 pub const RECENT_CHARS: usize = 5000;
 
+/// Characters before the cursor the cache counts, by default, where the
+/// application reports them, beside the end of the history. They follow the
+/// cursor wherever it goes (back into a paragraph written earlier), which
+/// the history cannot.
+pub const CONTEXT_CHARS: usize = 1000;
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Preedit {
     pub text: String,
@@ -1033,6 +1043,19 @@ impl State {
         match self.surrounding.borrow().as_ref() {
             Some((before, _)) if !before.is_empty() => before.clone(),
             _ => self.recent(),
+        }
+    }
+
+    /// The text before the cursor, as the application reports it, for the
+    /// cache (beside the end of the history). Empty where it reports none.
+    fn near_context(&self) -> String {
+        let keep = self.engine.config().context_chars;
+        match self.surrounding.borrow().as_ref() {
+            Some((before, _)) if !before.is_empty() && keep > 0 => {
+                let n = before.chars().count();
+                before.chars().skip(n.saturating_sub(keep)).collect()
+            }
+            _ => String::new(),
         }
     }
 
@@ -1383,6 +1406,7 @@ impl State {
             let left = self.left_context();
             let right = self.right_context();
             let recent = self.recent();
+            let near = self.near_context();
             let midasi_full = cstr_lossy(skk_candidate_get_midasi(items[0]));
             let system = self.engine.lookup_dicts(&midasi_full, okuri_entry, false);
             let chosen = self.engine.user_choices(&midasi_full, okuri_entry, &system);
@@ -1414,6 +1438,7 @@ impl State {
                 right: &right,
                 reading: &reading,
                 recent: &recent,
+                near: &near,
                 chosen: &chosen,
                 study: &study,
                 system: &system,

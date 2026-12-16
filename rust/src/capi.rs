@@ -32,6 +32,8 @@ pub struct DllCoreConfig {
     pub user_weight: f64,
     /// Characters of recent history each window keeps.
     pub recent_chars: u32,
+    /// Characters before the cursor the cache counts in full.
+    pub context_chars: u32,
 }
 
 unsafe fn str_arg(p: *const c_char) -> Option<String> {
@@ -58,6 +60,7 @@ unsafe fn config_from(c: &DllCoreConfig) -> Config {
         learn: c.learn,
         user_weight: c.user_weight,
         recent_chars: c.recent_chars as usize,
+        context_chars: c.context_chars as usize,
         ..Config::default()
     }
 }
