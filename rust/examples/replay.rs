@@ -15,7 +15,10 @@
 //! directly instead and not counted.
 //!
 //! `DLL_ARMS` picks arms by name (comma-separated; default all):
-//! skk, skk+study, dll, dll+study, dll+study-all.
+//! skk, skk+study, dll, dll+study, dll+study-all, and with
+//! `--features zenz`, dll+zenz (DLL with study, and zenz scoring the
+//! candidates too) and zenz (zenz alone orders the candidates): `DLL_ZENZ` names the model, `DLL_ZENZ_WEIGHT` its
+//! weight, `DLL_ZENZ_THREADS` the threads).
 //! `DLL_STUDY_WEIGHT` overrides the bonus of the study part, `DLL_RECENT`
 //! the characters of history each window keeps, `DLL_CONTEXT` the
 //! characters before the cursor the cache counts.
@@ -221,6 +224,10 @@ impl Dll {
         if let Some(n) = std::env::var("DLL_CONTEXT").ok().and_then(|v| v.parse().ok()) {
             config.context_chars = n;
         }
+        if let Some(w) = std::env::var("DLL_ZENZ_WEIGHT").ok().and_then(|v| v.parse().ok()) {
+            config.rank.neural_weight = w;
+        }
+        config.rank.neural_only = name == "zenz";
         let engine = Engine::new(
             Paths {
                 fcitx_config_dir: dir.clone(),
@@ -231,6 +238,12 @@ impl Dll {
             },
             config,
         );
+        #[cfg(feature = "zenz")]
+        if name.ends_with("zenz") {
+            let path = std::env::var("DLL_ZENZ").expect("DLL_ZENZ: the zenz model (GGUF)");
+            let threads = std::env::var("DLL_ZENZ_THREADS").ok().and_then(|v| v.parse().ok()).unwrap_or(2);
+            engine.load_zenz(Path::new(&path), threads).unwrap();
+        }
         let state = State::new(engine.clone());
         Self {
             name: name.to_string(),
@@ -364,6 +377,10 @@ fn main() {
         ("dll", false, false),
         ("dll+study", true, false),
         ("dll+study-all", true, true),
+        #[cfg(feature = "zenz")]
+        ("dll+zenz", true, false),
+        #[cfg(feature = "zenz")]
+        ("zenz", false, false),
     ] {
         if want(name) {
             arms.push(Box::new(Dll::new(name, &models, &dict, study, first)));

@@ -39,6 +39,8 @@ DllEngine *dll_engine_new(const char *fcitx_config_dir,
                           const char *const *base_models, size_t n_base_models,
                           const DllCoreConfig *config);
 void dll_engine_free(DllEngine *engine);
+bool dll_engine_set_neural(DllEngine *engine, const char *path,
+                           int32_t threads);
 void dll_engine_set_config(DllEngine *engine, const DllCoreConfig *config);
 void dll_engine_reload_dictionaries(DllEngine *engine);
 bool dll_engine_has_rule(DllEngine *engine);

@@ -3,6 +3,7 @@ project(fcitx5-dll VERSION 2.1.0 LANGUAGES C CXX)
 
 set(REQUIRED_FCITX_VERSION 5.1.12)
 option(ENABLE_TEST "Build Test" On)
+option(ENABLE_ZENZ "Build with llama.cpp, to order candidates with a zenz model too" On)
 
 include(FeatureSummary)
 include(GNUInstallDirs)
@@ -36,6 +37,11 @@ else()
   set(CARGO_PROFILE_FLAG --release)
 endif()
 set(CARGO_TARGET_DIR "${CMAKE_BINARY_DIR}/cargo")
+if (ENABLE_ZENZ)
+  set(CARGO_FEATURES --features zenz)
+else()
+  set(CARGO_FEATURES "")
+endif()
 set(DLL_CORE_LIB "${CARGO_TARGET_DIR}/${CARGO_PROFILE_DIR}/libdll.a")
 set(DLL_TRAIN_BIN "${CARGO_TARGET_DIR}/${CARGO_PROFILE_DIR}/dll-train")
 set(DLL_CORPUS_BIN "${CARGO_TARGET_DIR}/${CARGO_PROFILE_DIR}/dll-corpus")
@@ -45,7 +51,7 @@ file(GLOB_RECURSE DLL_CORE_SOURCES CONFIGURE_DEPENDS
 add_custom_command(
   OUTPUT "${DLL_CORE_LIB}" "${DLL_TRAIN_BIN}" "${DLL_CORPUS_BIN}" "${DLL_WORDS_BIN}"
   COMMAND ${CMAKE_COMMAND} -E env CARGO_TARGET_DIR=${CARGO_TARGET_DIR}
-          ${CARGO} build ${CARGO_PROFILE_FLAG} --locked
+          ${CARGO} build ${CARGO_PROFILE_FLAG} --locked ${CARGO_FEATURES}
           --manifest-path "${CMAKE_SOURCE_DIR}/rust/Cargo.toml"
   DEPENDS ${DLL_CORE_SOURCES} "${CMAKE_SOURCE_DIR}/rust/Cargo.toml"
           "${CMAKE_SOURCE_DIR}/rust/build.rs"
@@ -67,7 +73,7 @@ if (ENABLE_TEST)
   add_subdirectory(test)
   add_test(NAME rust-core
     COMMAND ${CMAKE_COMMAND} -E env CARGO_TARGET_DIR=${CARGO_TARGET_DIR}
-            ${CARGO} test --locked
+            ${CARGO} test --locked ${CARGO_FEATURES}
             --manifest-path "${CMAKE_SOURCE_DIR}/rust/Cargo.toml"
             -- --test-threads=1)
 endif()

@@ -250,9 +250,67 @@ pub struct Engine {
     trace: bool,
     /// A context that holds the dictionaries, used to save them.
     saver: RefCell<Option<GObj<SkkContext>>>,
+    /// The neural model that scores candidates too, when one is loaded.
+    #[cfg(feature = "zenz")]
+    zenz: RefCell<Option<crate::zenz::Zenz>>,
+    #[cfg(feature = "zenz")]
+    zenz_path: RefCell<Option<std::path::PathBuf>>,
 }
 
 impl Engine {
+    /// Score candidates with a zenz model (GGUF) too.
+    #[cfg(feature = "zenz")]
+    pub fn load_zenz(&self, path: &std::path::Path, threads: i32) -> Result<(), String> {
+        *self.zenz.borrow_mut() = Some(crate::zenz::Zenz::load(path, threads)?);
+        Ok(())
+    }
+
+    /// Use a neural model (zenz, GGUF) beside the tables, or none. A model
+    /// already loaded from the same path stays. Returns whether one is in
+    /// use: false where it failed to load, or DLL was built without
+    /// llama.cpp.
+    #[allow(unused_variables)]
+    pub fn set_neural(&self, path: Option<&std::path::Path>, threads: i32) -> bool {
+        #[cfg(feature = "zenz")]
+        {
+            let Some(path) = path else {
+                *self.zenz.borrow_mut() = None;
+                *self.zenz_path.borrow_mut() = None;
+                return false;
+            };
+            if self.zenz.borrow().is_some() && self.zenz_path.borrow().as_deref() == Some(path) {
+                return true;
+            }
+            *self.zenz_path.borrow_mut() = Some(path.to_path_buf());
+            match self.load_zenz(path, threads) {
+                Ok(()) => return true,
+                Err(e) => {
+                    log(&format!("neural model: {e}"));
+                    *self.zenz.borrow_mut() = None;
+                    return false;
+                }
+            }
+        }
+        #[cfg(not(feature = "zenz"))]
+        {
+            if path.is_some() {
+                log("neural model: DLL was built without llama.cpp");
+            }
+            false
+        }
+    }
+
+    /// The neural model's log probabilities for the candidates (empty
+    /// without one).
+    #[allow(unused_variables)]
+    fn neural(&self, left: &str, reading: &str, okuri: &str, candidates: &[String]) -> Vec<f64> {
+        #[cfg(feature = "zenz")]
+        if let Some(z) = self.zenz.borrow_mut().as_mut() {
+            return z.scores(left, reading, okuri, candidates).unwrap_or_default();
+        }
+        Vec::new()
+    }
+
     pub fn new(paths: Paths, config: Config) -> Rc<Self> {
         init();
         let base = paths
@@ -336,6 +394,10 @@ impl Engine {
             choices_dirty: Cell::new(false),
             study: RefCell::new(StudyMap::new()),
             saver: RefCell::new(None),
+            #[cfg(feature = "zenz")]
+            zenz: RefCell::new(None),
+            #[cfg(feature = "zenz")]
+            zenz_path: RefCell::new(None),
         });
         engine.reload_dictionaries();
         engine.reload_rule();
@@ -1416,6 +1478,7 @@ impl State {
                 okuri
             };
             let reading = format!("{stem}{okuri}");
+            let neural = self.engine.neural(&left, &reading, &okuri, &texts);
             let ctx = rank::Context {
                 left: &left,
                 okuri: &okuri,
@@ -1429,6 +1492,7 @@ impl State {
                 starts: self.engine.starts.as_ref(),
                 heads: self.engine.heads.as_ref(),
                 links: self.engine.links.as_ref(),
+                neural: &neural,
             };
             let opts = self.engine.config().rank;
             let scores = rank::scores(

@@ -42,6 +42,11 @@ pub struct RankOptions {
     /// Bonus for the word the user chose last for this reading after the
     /// same word a few conversions back (skk-study's association).
     pub study_weight: f64,
+    /// Weight of the neural model's log probability (zenz), relative to
+    /// the most likely candidate.
+    pub neural_weight: f64,
+    /// Rank by the neural model alone (where it scored the candidates).
+    pub neural_only: bool,
     /// The lowest evidence a candidate can get from the context, in nats.
     /// A sequence the base text never has after this context is weak
     /// evidence: 色々情報 is missing from Wikipedia (々情 never, 々 alone
@@ -70,6 +75,8 @@ impl Default for RankOptions {
             cache_min_chars: 2,
             cache_near_chars: 1000,
             study_weight: 2f64.ln(),
+            neural_weight: 0.5,
+            neural_only: false,
             evidence_floor: None,
         }
     }
@@ -110,6 +117,9 @@ pub struct Context<'a> {
     /// How words start after a few characters: counted only where a word
     /// starts, so 々城 from 代々城主 is not taken for 城 inside a word.
     pub heads: Option<&'a LanguageModel>,
+    /// The neural model's `log P(candidate | context, reading)`, one per
+    /// candidate in the list's order. Empty without a model.
+    pub neural: &'a [f64],
 }
 
 fn tail(s: &str, n: usize) -> &str {
@@ -141,6 +151,8 @@ pub struct Score {
     /// before (skk-study's association).
     pub study: f64,
     pub prior: f64,
+    /// What the neural model says, against its favourite (0 for it).
+    pub neural: f64,
 }
 
 impl Score {
@@ -149,7 +161,7 @@ impl Score {
     }
 
     pub fn weighted(&self, w: &Weights) -> f64 {
-        w.evidence * self.evidence + w.link * self.link + w.frequency * self.frequency + self.cache + self.chosen + self.study + w.prior * self.prior
+        w.evidence * self.evidence + w.link * self.link + w.frequency * self.frequency + self.cache + self.chosen + self.study + w.prior * self.prior + self.neural
     }
 }
 
@@ -248,10 +260,12 @@ pub fn scores(
             && !opts.without_context
             && words.map_or(true, |w| w.is_empty())
             && cached.iter().all(|&n| n == 0)
-            && !candidates.iter().any(|c| ctx.chosen.contains(c) || ctx.study.contains(c)))
+            && !candidates.iter().any(|c| ctx.chosen.contains(c) || ctx.study.contains(c))
+            && ctx.neural.is_empty())
     {
         return None;
     }
+    let best_neural = ctx.neural.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     let right = head(ctx.right, opts.max_right);
     let floor = opts
         .evidence_floor
@@ -372,6 +386,13 @@ pub fn scores(
                     }
                     None => 0.0,
                 };
+                let neural = match ctx.neural.get(i) {
+                    Some(lp) => opts.neural_weight * (lp - best_neural),
+                    None => 0.0,
+                };
+                if opts.neural_only && !ctx.neural.is_empty() {
+                    return Score { neural, ..Score::default() };
+                }
                 Score {
                     evidence,
                     link,
@@ -380,6 +401,7 @@ pub fn scores(
                     chosen,
                     study,
                     prior: -opts.prior_weight * ((1 + dict_rank(i)) as f64).ln(),
+                    neural,
                 }
             })
             .collect(),
@@ -480,6 +502,23 @@ mod tests {
             rank(&m, None, &cands, &ctx, &RankOptions::default()),
             vec![0, 1]
         );
+    }
+
+    #[test]
+    fn the_neural_model_counts_against_its_favourite() {
+        // zenz's log probabilities count relative to the candidate it likes
+        // best, at half weight; alone, they decide.
+        let m = lm("研究機関の発表。呼吸器官。");
+        let cands = c(&["機関", "器官"]);
+        let neural = [-5.0, -1.0];
+        let ctx = Context { left: "の", neural: &neural, ..Default::default() };
+        let s = scores(&m, None, &cands, &ctx, &RankOptions::default()).unwrap();
+        assert_eq!(s[1].neural, 0.0);
+        assert!((s[0].neural + 2.0).abs() < 1e-9, "{s:?}");
+        let alone = RankOptions { neural_only: true, ..RankOptions::default() };
+        let s = scores(&m, None, &cands, &ctx, &alone).unwrap();
+        assert_eq!(s[0], Score { neural: -2.0, ..Score::default() });
+        assert_eq!(rank(&m, None, &cands, &Context { left: "の", neural: &[], ..Default::default() }, &alone)[0], 0);
     }
 
     #[test]

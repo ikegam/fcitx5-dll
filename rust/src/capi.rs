@@ -101,6 +101,14 @@ pub unsafe extern "C" fn dll_engine_new(
     ))))
 }
 
+/// Score candidates with a neural model (zenz, GGUF) too; null for none.
+/// Returns whether one is in use.
+#[no_mangle]
+pub unsafe extern "C" fn dll_engine_set_neural(e: *mut DllEngine, path: *const c_char, threads: i32) -> bool {
+    let path = str_arg(path).filter(|p| !p.is_empty()).map(PathBuf::from);
+    (*e).0.set_neural(path.as_deref(), threads)
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn dll_engine_free(e: *mut DllEngine) {
     if !e.is_null() {

@@ -279,6 +279,7 @@ DllIMEngine::DllIMEngine(Instance *instance)
     }
     DLL_DEBUG() << "dictionary_list: " << dictListStr
                 << " models: " << models.size();
+    applyModel();
 
     modeAction_ = std::make_unique<DllModeAction>(this);
     menu_ = std::make_unique<Menu>();
@@ -348,6 +349,25 @@ void DllIMEngine::keyEvent(const InputMethodEntry & /*entry*/,
     state(keyEvent.inputContext())->keyEvent(keyEvent);
 }
 
+void DllIMEngine::applyModel() {
+    if (*config_.model != DllModel::Zenz) {
+        dll_engine_set_neural(core_, nullptr, 0);
+        return;
+    }
+    std::string path = *config_.zenzModel;
+    if (path.empty()) {
+        path = StandardPaths::global()
+                   .locate(StandardPathsType::PkgData, "dll/zenz.gguf")
+                   .string();
+    }
+    if (path.empty() ||
+        !dll_engine_set_neural(core_, path.c_str(), *config_.zenzThreads)) {
+        FCITX_LOGC(::fcitx::dll_logcategory, Warn)
+            << "zenz model not loaded (" << path
+            << "); ordering with the tables only";
+    }
+}
+
 void DllIMEngine::reloadConfig() {
     readAsIni(config_, "conf/dll.conf");
     if (!core_) {
@@ -355,6 +375,7 @@ void DllIMEngine::reloadConfig() {
     }
     auto cfg = coreConfig();
     dll_engine_set_config(core_, &cfg);
+    applyModel();
     dll_engine_reload_dictionaries(core_);
     instance_->inputContextManager().foreach([this](InputContext *ic) {
         state(ic)->applyConfig();

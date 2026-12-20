@@ -14,3 +14,5 @@ pub mod ngram;
 pub mod packed;
 pub mod rank;
 pub mod words;
+#[cfg(feature = "zenz")]
+pub mod zenz;

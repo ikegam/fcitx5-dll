@@ -22,10 +22,12 @@ serde_json = "1"
 ureq = "2"
 vibrato = { version = "0.5.3", optional = true }
 encoding_rs = { version = "0.8", optional = true }
+llama-cpp-2 = { version = "0.1.161", optional = true, default-features = false }
 
 [features]
 train = ["dep:vibrato"]
 pack = ["dep:encoding_rs"]
+zenz = ["dep:llama-cpp-2"]
 
 [[bin]]
 name = "dll-corpus"
@@ -49,3 +51,7 @@ required-features = ["train"]
 name = "dll-pack"
 path = "src/bin/dll-pack.rs"
 required-features = ["pack"]
+
+[[example]]
+name = "zenz_bench"
+required-features = ["zenz"]

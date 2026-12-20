@@ -45,6 +45,9 @@ FCITX_CONFIG_ENUM_NAME_WITH_I18N(CandidateChooseKey, N_("Digit (0,1,2,...)"),
                                  N_("ABC (a,b,c,...)"),
                                  N_("Qwerty Center Row (a,s,d,...)"));
 
+enum class DllModel { Classic, Zenz };
+FCITX_CONFIG_ENUM_NAME_WITH_I18N(DllModel, N_("Classic"), N_("Zenz"));
+
 FCITX_CONFIG_ENUM_NAME_WITH_I18N(CandidateLayoutHint, N_("Not set"),
                                  N_("Vertical"), N_("Horizontal"));
 
@@ -122,6 +125,15 @@ FCITX_CONFIGURATION(
         this, "HistoryLength",
         _("Characters of recent typing kept per window"), 5000,
         IntConstrain(0, 100000)};
+    OptionWithAnnotation<DllModel, DllModelI18NAnnotation> model{
+        this, "Model", _("Model that orders the candidates (Zenz: tables and zenz)"),
+        DllModel::Classic};
+    Option<std::string> zenzModel{
+        this, "ZenzModel",
+        _("zenz model file (GGUF; empty: dll/zenz.gguf)"), ""};
+    Option<int, IntConstrain> zenzThreads{
+        this, "ZenzThreads", _("Threads for the neural model"), 2,
+        IntConstrain(1, 16)};
     Option<int, IntConstrain> contextLength{
         this, "ContextLength",
         _("Characters before the cursor counted for recent words"), 1000,
@@ -206,6 +218,7 @@ public:
 
 private:
     DllCoreConfig coreConfig() const;
+    void applyModel();
 
     Instance *instance_;
     DllConfig config_;
