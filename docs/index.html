@@ -79,6 +79,7 @@ pre{background:#000;color:#00ff00;padding:10px 12px;overflow-x:auto;font:13px/1.
 
 <h2 id="news">新着情報</h2>
 <ul class="news">
+<li>2026.12.20　小さなLLM（zenz）でも候補を選べるようになりました。設定で「Zenz」を選ぶと、表から出す点数にzenzの見立てを足します。ニュースや本の文章を打ち続ける実験で、1番目で外す回数が約3割減りました。これまでどおり表だけで動かすこともできます <span class="new">NEW!</span></li>
 <li>2026.12.07　ver2.1を公開しました。表を読み込まずに直接引くようにして、fcitx5が専用に使うメモリを約41MBから約17MBに減らしました。変換の賢さは変わりません <span class="new">NEW!</span></li>
 <li>2026.12.06　ver2を公開しました。辞書の表を詰め直して、使うメモリを約300MBから約70MBに減らしました。変換の賢さは変わりません</li>
 <li>2026.12.05　自分で選んだ語を大事にするようになりました <span class="new">NEW!</span></li>
@@ -109,6 +110,7 @@ pre{background:#000;color:#00ff00;padding:10px 12px;overflow-x:auto;font:13px/1.
 <li><b>SKKのまま。</b>キー操作も、SKK辞書も、ユーザー辞書もそのまま。変わるのは候補の順番だけです。</li>
 <li><b>自分で選んだ語を大事にする。</b>一度選び直した語や自分で登録した語は、世の中での使われ方に負けません。</li>
 <li><b>一瞬で並べ替える。</b>Rustで書いたコアが、候補ひと揃いを平均0.06ミリ秒で並べ替えます。</li>
+<li><b>LLMも選べる。</b>表だけの決まった並べ方のほかに、かな漢字変換用の小さなLLM（zenz、21MB）を足すこともできます。候補を出すのはSKKの辞書のまま。LLMは並べる手助けだけをします。</li>
 </ul>
 
 <h2 id="history">SKKの歴史</h2>
@@ -135,7 +137,11 @@ cmake -B build -DCMAKE_INSTALL_PREFIX=/usr
 cmake --build build
 sudo cmake --install build</pre>
 <p>Arch Linuxなら AUR の <code>fcitx5-dll-git</code> でも入ります。</p>
-<p>文脈で選ぶための表（約26MB）は <a href="https://github.com/ikegam/dll-models/releases/latest">dll-models</a> で配っています。4つのファイルを <code>~/.local/share/fcitx5/dll/</code> に置いて <code>fcitx5 -r -d</code> すると、使い始めから文脈が効きます。表はWikipedia（CC BY-SA 4.0）とMozcの辞書から作っています。自分で作る方法としくみの詳しい説明は <a href="https://github.com/ikegam/fcitx5-dll#readme">README</a> にあります。</p>
+<p>文脈で選ぶための表（約45MB）は <a href="https://github.com/ikegam/dll-models/releases/latest">dll-models</a> で配っています。5つのファイルを <code>~/.local/share/fcitx5/dll/</code> に置いて <code>fcitx5 -r -d</code> すると、使い始めから文脈が効きます。表はWikipedia（CC BY-SA 4.0）とMozcの辞書から作っています。自分で作る方法としくみの詳しい説明は <a href="https://github.com/ikegam/fcitx5-dll#readme">README</a> にあります。</p>
+<p>LLMを使うときは、zenz（<a href="https://huggingface.co/Miwa-Keita">三輪敬太さん</a>がazooKeyのために作ったモデル、CC BY-SA 4.0）を置いて、設定のModelを「Zenz」にします。</p>
+<pre>curl -L -o ~/.local/share/fcitx5/dll/zenz.gguf \
+  https://huggingface.co/Miwa-Keita/zenz-v3.2-xsmall-gguf/resolve/main/ggml-model-Q5_K_M.gguf</pre>
+<p class="small">変換1回あたり、古いノートPCで約30ミリ秒かかります。遅いと感じたら「Classic」に戻せば、表だけの速さに戻ります。</p>
 
 <h2 id="links">リンク集</h2>
 <ul class="news">
