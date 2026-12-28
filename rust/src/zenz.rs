@@ -9,7 +9,7 @@
 //! decoded once and kept in the KV cache while typing goes on; each
 //! candidate adds only its own few tokens.
 
-use llama_cpp_2::context::params::LlamaContextParams;
+use llama_cpp_2::context::params::{KvCacheType, LlamaContextParams};
 use llama_cpp_2::context::LlamaContext;
 use llama_cpp_2::llama_backend::LlamaBackend;
 use llama_cpp_2::llama_batch::LlamaBatch;
@@ -33,6 +33,11 @@ pub const LEFT_CHARS: usize = 100;
 const MAX_SEQS: usize = 32;
 
 const N_CTX: u32 = 512;
+
+/// Tokens computed in one step. The compute buffer is sized for it: 64
+/// (as Zenzai has it) instead of 512 keeps about 5MB less, and a long
+/// prompt only takes a few steps more.
+const N_UBATCH: u32 = 64;
 
 static BACKEND: OnceLock<Option<LlamaBackend>> = OnceLock::new();
 
@@ -80,9 +85,13 @@ impl Zenz {
         let params = LlamaContextParams::default()
             .with_n_ctx(NonZeroU32::new(N_CTX))
             .with_n_batch(N_CTX)
-            .with_n_ubatch(512)
+            .with_n_ubatch(N_UBATCH)
             .with_n_seq_max(MAX_SEQS as u32)
             .with_kv_unified(true)
+            // The cache at 8 bits instead of 16: about 4MB less. The order
+            // of the candidates did not change (examples/replay).
+            .with_type_k(KvCacheType::Q8_0)
+            .with_type_v(KvCacheType::Q8_0)
             .with_n_threads(threads)
             .with_n_threads_batch(threads);
         let ctx = model
