@@ -332,7 +332,16 @@ pub fn scores(
                         // Against how words start anywhere: only what this
                         // context adds.
                         let b = crate::ngram::BOUNDARY;
-                        h.association(&format!("{left}{b}"), word) - h.association(&b.to_string(), word)
+                        let starts = h.association(&format!("{left}{b}"), word) - h.association(&b.to_string(), word);
+                        // The user split one word (その+ほか for その他): the
+                        // table, counted from text cut into words, has no
+                        // word start there and says 他 hardly starts a word
+                        // after その. Then the text as characters decides.
+                        if split_word(words, left, ctx.reading, word) {
+                            starts.max(lm.association(left, word))
+                        } else {
+                            starts
+                        }
                     }
                     _ => lm.association(left, word),
                 };
@@ -408,6 +417,23 @@ pub fn scores(
     )
 }
 
+/// Whether kana just before the cursor and the candidate make one word of
+/// the word table (その and 他 for その他, read そのほか): the user put a
+/// word boundary inside a word. Only kana, as only their reading is known.
+fn split_word(words: Option<&WordCosts>, left: &str, reading: &str, word: &str) -> bool {
+    let Some(w) = words else { return false };
+    let kana: Vec<char> = left
+        .chars()
+        .rev()
+        .take(3)
+        .take_while(|c| ('ぁ'..='ゖ').contains(c))
+        .collect();
+    (1..=kana.len()).any(|k| {
+        let tail: String = kana[..k].iter().rev().collect();
+        w.cost(&format!("{tail}{reading}"), &format!("{tail}{word}")).is_some()
+    })
+}
+
 /// Returns the new order as indices into `candidates`: `result[0]` is the
 /// index of the candidate to show first. Ties keep dictionary order.
 ///
@@ -476,6 +502,27 @@ mod tests {
         assert_eq!(rank(&m, None, &cands, &ctx, &opts), vec![0, 1]);
         let ctx = Context { heads: Some(&heads), ..ctx };
         assert_eq!(rank(&m, None, &cands, &ctx, &opts), vec![1, 0]);
+    }
+
+    #[test]
+    fn a_word_split_by_the_user_is_judged_as_characters() {
+        // その他 is one word in the text the table of word starts was cut
+        // from, so 他 never starts a word after その there; 外 does. Typed
+        // as その + ほか, the word table knows その他: the characters decide.
+        let m = lm(&format!("{}{}", "その他の件。".repeat(20), "外側。".repeat(2)));
+        let mut heads = NgramCounts::new(4);
+        for _ in 0..50 {
+            heads.add_text("その", "\u{2}外側");
+            heads.add_text("の", "\u{2}他人");
+        }
+        let heads = LanguageModel::new(heads, NgramCounts::new(4), 0.0);
+        let cands = c(&["他", "外"]);
+        let ctx = Context { left: "その", reading: "ほか", heads: Some(&heads), ..Default::default() };
+        let opts = RankOptions::default();
+        let empty = WordCosts::from_mozc_lines(["ほかの\t1\t1\t1000\t他の"]);
+        assert_eq!(rank(&m, Some(&empty), &cands, &ctx, &opts)[0], 1);
+        let words = WordCosts::from_mozc_lines(["そのほか\t1\t1\t1781\tその他"]);
+        assert_eq!(rank(&m, Some(&words), &cands, &ctx, &opts)[0], 0);
     }
 
     #[test]
