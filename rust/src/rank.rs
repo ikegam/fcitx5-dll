@@ -123,6 +123,9 @@ pub struct Context<'a> {
     /// Candidates that make one word of the SKK dictionaries with the kana
     /// before the cursor (その + 後: そのご /その後/): the user split a word.
     pub split: &'a [String],
+    /// The text the active window shows (AT-SPI): a word in it is in use
+    /// there, as a word further back in the history is.
+    pub window: &'a str,
 }
 
 fn tail(s: &str, n: usize) -> &str {
@@ -237,7 +240,16 @@ pub fn scores(
     };
     // Seen only further back than the near window: older text has moved on
     // to other topics more often, so it only says the word is the user's.
-    let far: Vec<bool> = candidates.iter().map(|c| seen_near(c) == 0 && seen(c) > 0).collect();
+    // The window's text says the same: a word it shows (a mail being
+    // answered, a thread) is in use there, but was not typed lately.
+    let shown = |cand: &String| {
+        let word = format!("{cand}{}", ctx.okuri);
+        word.chars().count() >= opts.cache_min_chars && ctx.window.contains(word.as_str())
+    };
+    let far: Vec<bool> = candidates
+        .iter()
+        .map(|c| seen_near(c) == 0 && (seen(c) > 0 || shown(c)))
+        .collect();
     let cached: Vec<usize> = candidates.iter().map(seen_near).collect();
     // The system dictionary's order: the user dictionary also records every
     // plain commit, so its order says little about what the user wants
@@ -263,6 +275,7 @@ pub fn scores(
             && !opts.without_context
             && words.map_or(true, |w| w.is_empty())
             && cached.iter().all(|&n| n == 0)
+            && !far.iter().any(|&f| f)
             && !candidates.iter().any(|c| ctx.chosen.contains(c) || ctx.study.contains(c))
             && ctx.neural.is_empty())
     {
@@ -550,6 +563,23 @@ mod tests {
         let split = vec!["後".to_string()];
         let ctx = Context { split: &split, ..ctx };
         assert_eq!(rank(&m, None, &cands, &ctx, &opts)[0], 0);
+    }
+
+    #[test]
+    fn a_word_the_window_shows_loses_nothing_on_frequency() {
+        // 期間 is everywhere, 器官 nowhere; a window that shows 器官 (a
+        // mail about it being answered) lifts it to 期間's frequency.
+        let m = lm(&"期間。期間中。この期間。".repeat(5));
+        let words = WordCosts::from_mozc_lines(["きかん\t1\t1\t3000\t期間", "きかん\t1\t1\t6000\t器官"]);
+        let cands = c(&["期間", "器官"]);
+        let opts = RankOptions::default();
+        let ctx = Context { left: "その", reading: "きかん", ..Default::default() };
+        let plain = scores(&m, Some(&words), &cands, &ctx, &opts).unwrap();
+        assert_eq!(plain[1].cache, 0.0);
+        let ctx = Context { window: "呼吸器の器官について", ..ctx };
+        let s = scores(&m, Some(&words), &cands, &ctx, &opts).unwrap();
+        assert!((s[1].cache - (s[0].frequency - s[1].frequency)).abs() < 1e-9, "{s:?}");
+        assert_eq!(s[0].cache, 0.0);
     }
 
     #[test]

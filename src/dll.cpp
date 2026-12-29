@@ -323,6 +323,7 @@ DllCoreConfig DllIMEngine::coreConfig() const {
     cfg.user_weight = *config_.userWeight;
     cfg.recent_chars = static_cast<uint32_t>(*config_.historyLength);
     cfg.context_chars = static_cast<uint32_t>(*config_.contextLength);
+    cfg.window_text = *config_.windowText;
     return cfg;
 }
 

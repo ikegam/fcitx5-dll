@@ -34,6 +34,8 @@ pub struct DllCoreConfig {
     pub recent_chars: u32,
     /// Characters before the cursor the cache counts in full.
     pub context_chars: u32,
+    /// Read the text the active window shows (AT-SPI).
+    pub window_text: bool,
 }
 
 unsafe fn str_arg(p: *const c_char) -> Option<String> {
@@ -61,6 +63,7 @@ unsafe fn config_from(c: &DllCoreConfig) -> Config {
         user_weight: c.user_weight,
         recent_chars: c.recent_chars as usize,
         context_chars: c.context_chars as usize,
+        window_text: c.window_text,
         ..Config::default()
     }
 }

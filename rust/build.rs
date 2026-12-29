@@ -1,7 +1,11 @@
 use std::process::Command;
 
 fn main() {
-    for lib in ["libskk", "gobject-2.0", "glib-2.0"] {
+    let mut libs = vec!["libskk", "gobject-2.0", "glib-2.0"];
+    if std::env::var_os("CARGO_FEATURE_WINDOW").is_some() {
+        libs.push("atspi-2");
+    }
+    for lib in libs {
         let out = Command::new("pkg-config")
             .args(["--libs", lib])
             .output()

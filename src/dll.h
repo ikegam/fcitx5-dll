@@ -137,7 +137,11 @@ FCITX_CONFIGURATION(
     Option<int, IntConstrain> contextLength{
         this, "ContextLength",
         _("Characters before the cursor counted for recent words"), 1000,
-        IntConstrain(0, 100000)};);
+        IntConstrain(0, 100000)};
+    Option<bool> windowText{
+        this, "WindowText",
+        _("Count words the active window shows (needs accessibility on)"),
+        false};);
 
 class DllIMEngine;
 

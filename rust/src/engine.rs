@@ -177,6 +177,10 @@ pub struct Config {
     /// Characters before the cursor, as the application reports them, the
     /// cache counts in full.
     pub context_chars: usize,
+    /// Read the text the active window shows (AT-SPI): a word it shows
+    /// loses nothing on general frequency. Off by default, as it reads
+    /// other applications' text.
+    pub window_text: bool,
 }
 
 impl Default for Config {
@@ -195,6 +199,7 @@ impl Default for Config {
             study_first: false,
             recent_chars: RECENT_CHARS,
             context_chars: CONTEXT_CHARS,
+            window_text: false,
         }
     }
 }
@@ -246,6 +251,9 @@ pub struct Engine {
     /// skk-study's associations: for a word committed (midasi, text), what
     /// the user chose next for each midasi, most recent first.
     study: RefCell<StudyMap>,
+    /// Reads the text the active window shows, started on first use.
+    #[cfg(feature = "window")]
+    window: RefCell<Option<crate::window::WindowText>>,
     /// Log every reordering (DLL_TRACE set when the engine starts).
     trace: bool,
     /// A context that holds the dictionaries, used to save them.
@@ -393,6 +401,8 @@ impl Engine {
             choices: RefCell::new(load_choices(&choices_file)),
             choices_dirty: Cell::new(false),
             study: RefCell::new(StudyMap::new()),
+            #[cfg(feature = "window")]
+            window: RefCell::new(None),
             saver: RefCell::new(None),
             #[cfg(feature = "zenz")]
             zenz: RefCell::new(None),
@@ -445,6 +455,34 @@ impl Engine {
 
     /// The candidates for this midasi in the read-only (system)
     /// dictionaries, or in the writable (user) ones, in dictionary order.
+    /// Read the active window's text again, for the input context `by`
+    /// (in the background; the next conversion uses it).
+    #[allow(unused_variables)]
+    fn ask_window(&self, by: u64) {
+        #[cfg(feature = "window")]
+        if self.config().window_text {
+            let mut w = self.window.borrow_mut();
+            if w.is_none() {
+                *w = crate::window::WindowText::start();
+            }
+            if let Some(w) = w.as_ref() {
+                w.request(by);
+            }
+        }
+    }
+
+    /// The text the active window showed when `by` last asked, if lately.
+    #[allow(unused_variables)]
+    fn window_text(&self, by: u64) -> String {
+        #[cfg(feature = "window")]
+        if self.config().window_text {
+            if let Some(w) = self.window.borrow().as_ref() {
+                return w.text_for(by, WINDOW_MAX_AGE).unwrap_or_default();
+            }
+        }
+        String::new()
+    }
+
     /// The candidates that make one word of the dictionaries with the kana
     /// just before the cursor (up to three): その and 後 for そのご /その後/.
     fn split_words(&self, left: &str, midasi: &str, texts: &[String]) -> Vec<String> {
@@ -936,6 +974,16 @@ const SAVE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(600);
 /// full; older ones only say a word is the user's.
 pub const RECENT_CHARS: usize = 5000;
 
+/// How old a reading of the window may be and still count, and how often
+/// typing asks for a new one.
+#[cfg(feature = "window")]
+const WINDOW_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(120);
+const WINDOW_ASK_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Numbers input contexts, so a reading of the window goes to the one that
+/// asked for it.
+static NEXT_STATE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 /// Characters before the cursor the cache counts, by default, where the
 /// application reports them, beside the end of the history. They follow the
 /// cursor wherever it goes (back into a paragraph written earlier), which
@@ -990,6 +1038,10 @@ pub struct State {
     /// The last conversions committed here, newest first, with where the
     /// history ended after each (skk-study looks back at them).
     commits: RefCell<std::collections::VecDeque<(StudyKey, usize)>>,
+    /// This input context's number, and when it last asked to read the
+    /// window.
+    id: u64,
+    window_asked: Cell<Option<std::time::Instant>>,
 }
 
 impl State {
@@ -1021,6 +1073,8 @@ impl State {
             recent: RefCell::new(String::new()),
             typed: Cell::new(0),
             commits: RefCell::new(std::collections::VecDeque::new()),
+            id: NEXT_STATE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            window_asked: Cell::new(None),
         });
         unsafe {
             let cb: unsafe extern "C" fn(*mut SkkCandidateList, gpointer) = on_populated;
@@ -1152,6 +1206,15 @@ impl State {
     /// Feed one key. Returns whether libskk consumed it. Text to commit is
     /// returned by `take_output`.
     pub fn process_key(&self, keysym: u32, modifiers: u32) -> bool {
+        // Typing here: have the window read again now and then, so the
+        // conversion it leads to finds the text the window shows. Not in
+        // password fields.
+        if self.learning.get()
+            && self.window_asked.get().is_none_or(|t| t.elapsed() >= WINDOW_ASK_EVERY)
+        {
+            self.window_asked.set(Some(std::time::Instant::now()));
+            self.engine.ask_window(self.id);
+        }
         unsafe {
             let key = skk_key_event_new_from_x_keysym(keysym, modifiers, ptr::null_mut());
             let Some(key) = GObj::from_full(key) else {
@@ -1479,6 +1542,7 @@ impl State {
             let right = self.right_context();
             let recent = self.recent();
             let near = self.near_context();
+            let window = if self.learning.get() { self.engine.window_text(self.id) } else { String::new() };
             let midasi_full = cstr_lossy(skk_candidate_get_midasi(items[0]));
             let system = self.engine.lookup_dicts(&midasi_full, okuri_entry, false);
             let chosen = self.engine.user_choices(&midasi_full, okuri_entry, &system);
@@ -1521,6 +1585,7 @@ impl State {
                 links: self.engine.links.as_ref(),
                 neural: &neural,
                 split: &split,
+                window: &window,
             };
             let opts = self.engine.config().rank;
             let scores = rank::scores(
@@ -1548,7 +1613,8 @@ impl State {
                     .rev()
                     .collect();
                 log(&format!(
-                    "trace: left {tail:?} okuri {okuri:?} reading {reading:?} chosen {chosen:?}"
+                    "trace: left {tail:?} okuri {okuri:?} reading {reading:?} chosen {chosen:?} window {} chars",
+                    window.chars().count()
                 ));
                 for (t, sc) in self.last_scores.borrow().iter() {
                     log(&format!(

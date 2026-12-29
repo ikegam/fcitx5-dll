@@ -32,6 +32,7 @@ typedef struct DllCoreConfig {
     double user_weight;
     uint32_t recent_chars;
     uint32_t context_chars;
+    bool window_text;
 } DllCoreConfig;
 
 DllEngine *dll_engine_new(const char *fcitx_config_dir,

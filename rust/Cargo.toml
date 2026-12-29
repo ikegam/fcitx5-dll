@@ -28,6 +28,8 @@ llama-cpp-2 = { version = "0.1.161", optional = true, default-features = false }
 train = ["dep:vibrato"]
 pack = ["dep:encoding_rs"]
 zenz = ["dep:llama-cpp-2"]
+# Read the text the active window shows over AT-SPI (links libatspi).
+window = []
 
 [[bin]]
 name = "dll-corpus"
