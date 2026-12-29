@@ -445,6 +445,32 @@ impl Engine {
 
     /// The candidates for this midasi in the read-only (system)
     /// dictionaries, or in the writable (user) ones, in dictionary order.
+    /// The candidates that make one word of the dictionaries with the kana
+    /// just before the cursor (up to three): その and 後 for そのご /その後/.
+    fn split_words(&self, left: &str, midasi: &str, texts: &[String]) -> Vec<String> {
+        let kana: Vec<char> = left
+            .chars()
+            .rev()
+            .take(3)
+            .take_while(|c| ('ぁ'..='ゖ').contains(c))
+            .collect();
+        let mut out = Vec::new();
+        for k in 1..=kana.len() {
+            let tail: String = kana[..k].iter().rev().collect();
+            let key = format!("{tail}{midasi}");
+            let words: Vec<String> = [false, true]
+                .into_iter()
+                .flat_map(|w| self.lookup_dicts(&key, false, w))
+                .collect();
+            for t in texts {
+                if !out.contains(t) && words.iter().any(|w| *w == format!("{tail}{t}")) {
+                    out.push(t.clone());
+                }
+            }
+        }
+        out
+    }
+
     fn lookup_dicts(&self, midasi: &str, okuri: bool, writable: bool) -> Vec<String> {
         let midasi = cstring(midasi);
         let mut out: Vec<String> = Vec::new();
@@ -1479,6 +1505,7 @@ impl State {
             };
             let reading = format!("{stem}{okuri}");
             let neural = self.engine.neural(&left, &reading, &okuri, &texts);
+            let split = if okuri_entry { Vec::new() } else { self.engine.split_words(&left, stem, &texts) };
             let ctx = rank::Context {
                 left: &left,
                 okuri: &okuri,
@@ -1493,6 +1520,7 @@ impl State {
                 heads: self.engine.heads.as_ref(),
                 links: self.engine.links.as_ref(),
                 neural: &neural,
+                split: &split,
             };
             let opts = self.engine.config().rank;
             let scores = rank::scores(

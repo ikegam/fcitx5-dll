@@ -120,6 +120,9 @@ pub struct Context<'a> {
     /// The neural model's `log P(candidate | context, reading)`, one per
     /// candidate in the list's order. Empty without a model.
     pub neural: &'a [f64],
+    /// Candidates that make one word of the SKK dictionaries with the kana
+    /// before the cursor (その + 後: そのご /その後/): the user split a word.
+    pub split: &'a [String],
 }
 
 fn tail(s: &str, n: usize) -> &str {
@@ -318,6 +321,12 @@ pub fn scores(
                     .and_then(|(t, k)| t.evidence(left, &crate::starts::base_keys(&candidates[i], k)));
                 // On top: how well the candidate goes with the word before
                 // the particle (法律を施行, 本が厚い), when that word is known.
+                // The user split one word (その+ほか for その他, その+ご for
+                // その後). The tables of word starts and of links were
+                // counted from text cut into words, where that is one word:
+                // they have no word start there, and say 他 or 後 hardly
+                // starts a word after その.
+                let split = ctx.split.contains(&candidates[i]) || split_word(words, left, ctx.reading, word);
                 let link = frame.map_or(0.0, |(t, f)| {
                     let next = match ctx.okuri.chars().next() {
                         Some(k) => crate::starts::base_keys(&candidates[i], k),
@@ -325,6 +334,7 @@ pub fn scores(
                     };
                     t.evidence(f, &next)
                 });
+                let link = if split { link.max(0.0) } else { link };
                 // SKK marks where the word starts: ask how words start
                 // after this context, when the table knows.
                 let into = || match ctx.heads {
@@ -333,11 +343,8 @@ pub fn scores(
                         // context adds.
                         let b = crate::ngram::BOUNDARY;
                         let starts = h.association(&format!("{left}{b}"), word) - h.association(&b.to_string(), word);
-                        // The user split one word (その+ほか for その他): the
-                        // table, counted from text cut into words, has no
-                        // word start there and says 他 hardly starts a word
-                        // after その. Then the text as characters decides.
-                        if split_word(words, left, ctx.reading, word) {
+                        // A split word: the text as characters decides.
+                        if split {
                             starts.max(lm.association(left, word))
                         } else {
                             starts
@@ -523,6 +530,26 @@ mod tests {
         assert_eq!(rank(&m, Some(&empty), &cands, &ctx, &opts)[0], 1);
         let words = WordCosts::from_mozc_lines(["そのほか\t1\t1\t1781\tその他"]);
         assert_eq!(rank(&m, Some(&words), &cands, &ctx, &opts)[0], 0);
+    }
+
+    #[test]
+    fn a_word_split_inside_a_dictionary_word_is_judged_as_characters() {
+        // その後 is in the SKK dictionaries (そのご /その後/), not in the
+        // word table: the engine says so with `split`.
+        let m = lm(&format!("{}{}", "その後の件。".repeat(20), "語学。".repeat(2)));
+        let mut heads = NgramCounts::new(4);
+        for _ in 0..50 {
+            heads.add_text("その", "\u{2}語学");
+            heads.add_text("の", "\u{2}後半");
+        }
+        let heads = LanguageModel::new(heads, NgramCounts::new(4), 0.0);
+        let cands = c(&["後", "語"]);
+        let ctx = Context { left: "その", reading: "ご", heads: Some(&heads), ..Default::default() };
+        let opts = RankOptions::default();
+        assert_eq!(rank(&m, None, &cands, &ctx, &opts)[0], 1);
+        let split = vec!["後".to_string()];
+        let ctx = Context { split: &split, ..ctx };
+        assert_eq!(rank(&m, None, &cands, &ctx, &opts)[0], 0);
     }
 
     #[test]
