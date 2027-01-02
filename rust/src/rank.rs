@@ -77,6 +77,33 @@ pub struct RankOptions {
     /// 自己, 家電) outvotes the technical word (負荷, 事故, 荷電) less
     /// there. 1 leaves frequency alone.
     pub domain_frequency: f64,
+    /// How much a one-kanji candidate seen inside a compound nearby
+    /// (巻 in 巻線, 銅 in 銅損, 問 in 問題) counts as the cache would:
+    /// it gains this fraction of the lift to the best frequency among
+    /// the candidates, plus `compound_cache * cache_weight * ln(1 +
+    /// times seen)`. The cache's exact match needs two characters, so
+    /// without this the halves of compounds are invisible to it, and
+    /// their standalone frequency is low precisely because they live
+    /// inside compounds (巻 against 巻き for まき, 銅 against 同 for
+    /// どう). It does not apply once the user has chosen or study has
+    /// recorded a word for this reading: then their word decides, and
+    /// a compound in the context must not outvote it. At 0.5 the
+    /// document-context held-out sets (5,000 each, six domains) gain
+    /// 193 first places with no domain losing; at 1 the power set
+    /// gains more but Linux and network lose, in replay too.
+    pub compound_cache: f64,
+    /// Bonus, in nats, for the word the user dictionary puts first for
+    /// this reading: the last word committed for it, plain commits
+    /// included (SKK's recency). `chosen` only records picks past
+    /// DLL's proposal, so a word the user keeps committing plainly
+    /// got no credit and SKK won those repeats. This is weaker than
+    /// SKK's outright first place, and than recording plain commits
+    /// in study: an accidental plain commit of a wrong word earns
+    /// only this much, and replaying with 10% and 30% of wrong first
+    /// candidates plain-committed anyway, it still wins. At 1 the
+    /// six replay domains gain 382 first places and lose 432 extra
+    /// presses; 0.5 gains about half that, 1.5 no more.
+    pub latest_bonus: f64,
 }
 
 impl Default for RankOptions {
@@ -99,6 +126,8 @@ impl Default for RankOptions {
             link_cap: 3.0,
             domain_hits: 4.0,
             domain_frequency: 0.85,
+            compound_cache: 0.5,
+            latest_bonus: 1.0,
         }
     }
 }
@@ -124,6 +153,10 @@ pub struct Context<'a> {
     pub near: &'a str,
     /// What the user chose for this reading before, most recent first.
     pub chosen: &'a [String],
+    /// The user dictionary's order for this reading, last committed
+    /// first (plain commits included): see
+    /// [`RankOptions::latest_bonus`].
+    pub latest: &'a [String],
     /// What the user chose for this reading right after a word they
     /// committed a few conversions back (as skk-study keeps it), most
     /// recent first. Empty when nothing was kept for this context.
@@ -256,6 +289,25 @@ pub fn power_strength(ctx: &Context<'_>, half: f64) -> f64 {
     hits as f64 / (hits as f64 + half)
 }
 
+fn is_kanji(c: char) -> bool {
+    ('\u{4e00}'..='\u{9fff}').contains(&c) || c == '\u{3005}'
+}
+
+/// Occurrences of `ch` in `text` with a kanji neighbour: the kanji
+/// inside a compound (巻 in 巻線), not standing alone.
+fn compound_count(text: &str, ch: char) -> usize {
+    let chars: Vec<char> = text.chars().collect();
+    chars
+        .iter()
+        .enumerate()
+        .filter(|(i, &c)| {
+            c == ch
+                && (i.checked_sub(1).is_some_and(|j| is_kanji(chars[j]))
+                    || chars.get(i + 1).is_some_and(|&n| is_kanji(n)))
+        })
+        .count()
+}
+
 /// The scores [`rank`] sorts by, or `None` when it would leave the order
 /// alone (fewer than two candidates, or no context).
 pub fn scores(
@@ -364,6 +416,26 @@ pub fn scores(
         .map(|c| format!("{c}{}", ctx.okuri))
         .collect();
     let frequencies: Vec<f64> = words_with_okuri.iter().map(|w| frequency(w)).collect();
+    // One-kanji candidates seen inside compounds nearby (巻 in 巻線):
+    // the cache's exact match misses them. Counted in the history's
+    // tail and in the text before the cursor, whichever saw more, as
+    // the cache counts.
+    let compound_counts: Vec<usize> = if opts.compound_cache > 0.0 {
+        candidates
+            .iter()
+            .map(|c| {
+                let mut it = c.chars();
+                match (it.next(), it.next()) {
+                    (Some(ch), None) if is_kanji(ch) => {
+                        compound_count(near_recent, ch).max(compound_count(ctx.near, ch))
+                    }
+                    _ => 0,
+                }
+            })
+            .collect()
+    } else {
+        vec![0; candidates.len()]
+    };
     let frame = ctx.links.and_then(|t| t.frame(left).map(|f| (t, f)));
     let power = if opts.domain_frequency < 1.0 {
         power_strength(ctx, opts.domain_hits)
@@ -442,6 +514,28 @@ pub fn scores(
                 } else {
                     0.0
                 };
+                // A one-kanji candidate seen inside compounds nearby
+                // counts as the cache would, scaled by compound_cache:
+                // half the lift to the best frequency, and half the
+                // per-sighting bonus. Not once the user has chosen (or
+                // study has recorded) a word for this reading: their
+                // word decides, and a compound in the context must not
+                // outvote it (in replay that cost more first places
+                // than the compound gained).
+                let cache = if cached[i] == 0
+                    && compound_counts[i] > 0
+                    && !candidates
+                        .iter()
+                        .any(|c| ctx.chosen.contains(c) || ctx.study.contains(c))
+                {
+                    cache
+                        + opts.compound_cache * (top - frequencies[i])
+                        + opts.compound_cache
+                            * opts.cache_weight
+                            * (1.0 + compound_counts[i] as f64).ln()
+                } else {
+                    cache
+                };
                 // The user picked this word for this reading before (SKK's
                 // user dictionary): it is their word, so it loses nothing
                 // on general frequency either, and the latest pick gains
@@ -457,6 +551,19 @@ pub fn scores(
                         (top - frequencies[i]) + latest
                     }
                     _ => 0.0,
+                };
+                // The last word committed for this reading, plain
+                // commits included, gains a little (SKK's recency,
+                // softened): a word the user keeps committing plainly
+                // was getting no credit at all. Not on top of the
+                // latest pick past DLL's proposal, which already has
+                // its bonus.
+                let chosen = if ctx.latest.first() == Some(&candidates[i])
+                    && ctx.chosen.first() != Some(&candidates[i])
+                {
+                    chosen + opts.latest_bonus
+                } else {
+                    chosen
                 };
                 // The user chose this word for this reading after a word
                 // they just committed (skk-study): it loses nothing on
@@ -910,5 +1017,54 @@ mod tests {
             rank(&m, None, &cands, &ctx, &RankOptions::default()),
             vec![0, 1, 2]
         );
+    }
+
+    #[test]
+    fn a_kanji_seen_inside_a_compound_counts_as_the_cache_would() {
+        // 巻線 is in the text before the cursor; converting まき after
+        // 制動, the lone 巻 (inside 巻線) gains half the cache's lift
+        // and bonus. 巻き, never seen, gains nothing.
+        let m = lm(&"制動巻線。".repeat(5));
+        let words = WordCosts::from_mozc_lines(["まき\t1\t1\t3000\t巻き", "まき\t1\t1\t6000\t巻"]);
+        let cands = c(&["巻き", "巻"]);
+        let opts = RankOptions::default();
+        let ctx = Context { left: "制動", reading: "まき", ..Default::default() };
+        let plain = scores(&m, Some(&words), &cands, &ctx, &opts).unwrap();
+        assert_eq!(plain[1].cache, 0.0);
+        let ctx = Context { near: "制動巻線の電流と制動巻線の抵抗。制動", ..ctx };
+        let s = scores(&m, Some(&words), &cands, &ctx, &opts).unwrap();
+        // The lift is on the unscaled frequencies (`plain` has no
+        // power-systems context scaling them).
+        let want = 0.5 * (plain[0].frequency - plain[1].frequency) + 0.5 * 3f64.ln();
+        assert!((s[1].cache - want).abs() < 1e-9, "{s:?}");
+        assert_eq!(s[0].cache, 0.0);
+        // Once the user has chosen a word for this reading, the compound
+        // no longer counts: their word decides.
+        let chosen = c(&["巻き"]);
+        let ctx = Context { chosen: &chosen, ..ctx };
+        let s = scores(&m, Some(&words), &cands, &ctx, &opts).unwrap();
+        assert_eq!(s[1].cache, 0.0);
+    }
+
+    #[test]
+    fn the_last_word_committed_for_a_reading_gains_a_little() {
+        // The user dictionary puts 電機 first for でんき (last committed,
+        // plainly or not): it gains latest_bonus, no more. The latest
+        // pick past DLL's proposal already has its bonus and gains no
+        // second one.
+        let m = lm(&"電気。".repeat(5));
+        let words = WordCosts::from_mozc_lines(["でんき\t1\t1\t3000\t電気", "でんき\t1\t1\t6000\t電機"]);
+        let cands = c(&["電気", "電機"]);
+        let opts = RankOptions::default();
+        let latest = c(&["電機", "電気"]);
+        let ctx = Context { left: "その", reading: "でんき", latest: &latest, ..Default::default() };
+        let s = scores(&m, Some(&words), &cands, &ctx, &opts).unwrap();
+        assert_eq!(s[1].chosen, opts.latest_bonus);
+        assert_eq!(s[0].chosen, 0.0);
+        let chosen = c(&["電機"]);
+        let ctx = Context { chosen: &chosen, ..ctx };
+        let s = scores(&m, Some(&words), &cands, &ctx, &opts).unwrap();
+        let lift = s[0].frequency - s[1].frequency;
+        assert!((s[1].chosen - (lift + 2f64.ln())).abs() < 1e-9, "{s:?}");
     }
 }

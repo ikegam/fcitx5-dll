@@ -539,21 +539,24 @@ impl Engine {
 
     /// What the user chose for this midasi, most recent first: candidates
     /// they picked over DLL's proposal, then words only the user dictionary
-    /// has (ones they registered). Plain commits that libskk also records
-    /// in the user dictionary do not count.
-    fn user_choices(&self, midasi: &str, okuri: bool, system: &[String]) -> Vec<String> {
+    /// has (ones they registered). Also the user dictionary's own order
+    /// for the midasi, plain commits included: its first word is the last
+    /// one committed for it, which earns a small bonus (SKK's recency,
+    /// softened; see `RankOptions::latest_bonus`).
+    fn user_choices(&self, midasi: &str, okuri: bool, system: &[String]) -> (Vec<String>, Vec<String>) {
         let mut out = self
             .choices
             .borrow()
             .get(midasi)
             .cloned()
             .unwrap_or_default();
-        for word in self.lookup_dicts(midasi, okuri, true) {
-            if !system.contains(&word) && !out.contains(&word) {
-                out.push(word);
+        let user_order = self.lookup_dicts(midasi, okuri, true);
+        for word in &user_order {
+            if !system.contains(word) && !out.contains(word) {
+                out.push(word.clone());
             }
         }
-        out
+        (out, user_order)
     }
 
     /// A conversion was committed with the candidate shown at `index`:
@@ -1545,7 +1548,7 @@ impl State {
             let window = if self.learning.get() { self.engine.window_text(self.id) } else { String::new() };
             let midasi_full = cstr_lossy(skk_candidate_get_midasi(items[0]));
             let system = self.engine.lookup_dicts(&midasi_full, okuri_entry, false);
-            let chosen = self.engine.user_choices(&midasi_full, okuri_entry, &system);
+            let (chosen, latest) = self.engine.user_choices(&midasi_full, okuri_entry, &system);
             let study = if self.engine.config().study {
                 self.engine.study_for(&self.commits.borrow(), &midasi_full)
             } else {
@@ -1578,6 +1581,7 @@ impl State {
                 recent: &recent,
                 near: &near,
                 chosen: &chosen,
+                latest: &latest,
                 study: &study,
                 system: &system,
                 starts: self.engine.starts.as_ref(),

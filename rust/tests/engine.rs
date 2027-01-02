@@ -598,7 +598,9 @@ fn reordering_leaves_the_user_dictionary_alone() {
     let state = State::new(engine.clone());
     state.set_surrounding(Some(("喉が".into(), String::new())));
     state.process_keys("K a w a K u");
-    assert_eq!(state.candidates()[0].text, "渇");
+    // 乾 is first in the user dictionary (last committed for かわk), so
+    // the latest bonus puts it first even after 喉が.
+    assert_eq!(state.candidates()[0].text, "乾");
     state.reset();
     // Something else is committed, so the user dictionary is written.
     assert_eq!(convert(&state, "", "K e n k y u u SPC"), "研究");
