@@ -36,6 +36,8 @@ pub struct DllCoreConfig {
     pub context_chars: u32,
     /// Read the text the active window shows (AT-SPI).
     pub window_text: bool,
+    /// Learn skk-study associations from first-candidate commits too.
+    pub study_first: bool,
 }
 
 unsafe fn str_arg(p: *const c_char) -> Option<String> {
@@ -64,6 +66,7 @@ unsafe fn config_from(c: &DllCoreConfig) -> Config {
         recent_chars: c.recent_chars as usize,
         context_chars: c.context_chars as usize,
         window_text: c.window_text,
+        study_first: c.study_first,
         ..Config::default()
     }
 }

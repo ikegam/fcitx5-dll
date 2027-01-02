@@ -324,6 +324,7 @@ DllCoreConfig DllIMEngine::coreConfig() const {
     cfg.recent_chars = static_cast<uint32_t>(*config_.historyLength);
     cfg.context_chars = static_cast<uint32_t>(*config_.contextLength);
     cfg.window_text = *config_.windowText;
+    cfg.study_first = *config_.studyFirst;
     return cfg;
 }
 
