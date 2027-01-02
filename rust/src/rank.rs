@@ -69,6 +69,14 @@ pub struct RankOptions {
     /// Beyond a few nats that is sparsity, not evidence, the same reason
     /// the context evidence has a floor.
     pub link_cap: f64,
+    /// Power-systems terms in the context at which the strength is half:
+    /// strength is hits / (hits + this).
+    pub domain_hits: f64,
+    /// What the frequency part is scaled by in full power-systems
+    /// context, interpolated by the strength: general frequency (深,
+    /// 自己, 家電) outvotes the technical word (負荷, 事故, 荷電) less
+    /// there. 1 leaves frequency alone.
+    pub domain_frequency: f64,
 }
 
 impl Default for RankOptions {
@@ -89,6 +97,8 @@ impl Default for RankOptions {
             neural_only: false,
             evidence_floor: None,
             link_cap: 3.0,
+            domain_hits: 4.0,
+            domain_frequency: 0.85,
         }
     }
 }
@@ -215,6 +225,37 @@ impl Default for Weights {
     }
 }
 
+/// Words that say the text is about power systems. Characteristic
+/// compounds only: 電気 and 機械 turn up everywhere, 系統 and 継電器 do
+/// not. The context counts each occurrence.
+pub const POWER_TERMS: &[&str] = &[
+    "系統", "発電", "送電", "変電", "配電", "電圧", "電流", "周波数", "負荷", "連系",
+    "並列", "継電器", "遮断", "変圧器", "発電機", "電力", "停電", "受電", "需要家",
+    "位相", "同期", "無効電力", "有効電力", "力率", "皮相", "短絡", "地絡", "絶縁",
+    "導体", "潮流", "母線", "整流", "蓄電", "太陽光", "風力発電", "原子力", "火力",
+    "水力", "揚水", "調相", "電線", "碍子", "避雷", "接地", "漏電", "荷電", "容量",
+    "変圧", "開閉器", "断路器", "進相", "遅相", "電験", "主任技術者", "電気工事",
+];
+
+/// How much the context is power-systems text, from 0 to 1: the count of
+/// [`POWER_TERMS`] in the text around the cursor (the history's end, the
+/// text before the cursor, or what the window shows, whichever has most,
+/// so the same text counted twice says no more), squashed by
+/// hits / (hits + `half`).
+pub fn power_strength(ctx: &Context<'_>, half: f64) -> f64 {
+    let count = |text: &str| -> usize {
+        POWER_TERMS
+            .iter()
+            .map(|t| text.matches(t).count().min(5))
+            .sum()
+    };
+    let hits = count(tail(ctx.recent, 1000))
+        .max(count(ctx.near))
+        .max(count(ctx.window))
+        .max(count(ctx.left));
+    hits as f64 / (hits as f64 + half)
+}
+
 /// The scores [`rank`] sorts by, or `None` when it would leave the order
 /// alone (fewer than two candidates, or no context).
 pub fn scores(
@@ -324,6 +365,11 @@ pub fn scores(
         .collect();
     let frequencies: Vec<f64> = words_with_okuri.iter().map(|w| frequency(w)).collect();
     let frame = ctx.links.and_then(|t| t.frame(left).map(|f| (t, f)));
+    let power = if opts.domain_frequency < 1.0 {
+        power_strength(ctx, opts.domain_hits)
+    } else {
+        0.0
+    };
     let top = frequencies
         .iter()
         .copied()
@@ -435,7 +481,7 @@ pub fn scores(
                 Score {
                     evidence,
                     link,
-                    frequency: frequencies[i],
+                    frequency: frequencies[i] * (1.0 - (1.0 - opts.domain_frequency) * power),
                     cache,
                     chosen,
                     study,
@@ -590,6 +636,30 @@ mod tests {
         let s = scores(&m, Some(&words), &cands, &ctx, &opts).unwrap();
         assert!((s[1].cache - (s[0].frequency - s[1].frequency)).abs() < 1e-9, "{s:?}");
         assert_eq!(s[0].cache, 0.0);
+    }
+
+    #[test]
+    fn power_context_scales_frequency_down() {
+        // No power-systems words around: no strength, frequency untouched.
+        let ctx = Context { left: "今日は", near: "今日はいい天気ですね。", ..Default::default() };
+        assert_eq!(power_strength(&ctx, 4.0), 0.0);
+        // A window of power-systems text: strength near 1, and the
+        // frequency part is scaled toward domain_frequency.
+        let m = lm(&"系統の負荷。".repeat(5));
+        let words = WordCosts::from_mozc_lines(["ふか\t1\t1\t3000\t深", "ふか\t1\t1\t6000\t負荷"]);
+        let cands = c(&["深", "負荷"]);
+        let opts = RankOptions::default();
+        let plain = scores(&m, Some(&words), &cands, &ctx, &opts).unwrap();
+        let ctx = Context {
+            left: "系統の",
+            near: "発電機を系統に並列運転し、送電線の電圧と周波数を監視する。系統の",
+            reading: "ふか",
+            ..Default::default()
+        };
+        assert!(power_strength(&ctx, opts.domain_hits) > 0.5);
+        let s = scores(&m, Some(&words), &cands, &ctx, &opts).unwrap();
+        assert!(s[0].frequency > plain[0].frequency, "{s:?} vs {plain:?}");
+        assert!(s[1].frequency > plain[1].frequency, "{s:?} vs {plain:?}");
     }
 
     #[test]
