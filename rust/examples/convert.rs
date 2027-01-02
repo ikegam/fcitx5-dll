@@ -9,7 +9,10 @@
 //! order, and the dictionary's own order for comparison; with expected
 //! answers, also how many each got first. No learning happens.
 //!
-//! `DLL_DISCOUNT`, `DLL_PRIOR` and `DLL_EVIDENCE_FLOOR` override the ranking parameters;
+//! `DLL_DISCOUNT`, `DLL_PRIOR`, `DLL_EVIDENCE_FLOOR`, `DLL_COMPOUND_CACHE`,
+//! `DLL_LATEST_BONUS`, `DLL_STUDY_WEIGHT`, `DLL_CACHE_WEIGHT`, `DLL_MAX_LEFT`
+//! and `DLL_MAX_RIGHT` override the ranking parameters; `DLL_NO_PLAIN`
+//! skips the dictionary-order engine (faster when only DLL is measured);
 //! `DLL_USER` loads a learned model (read only), `DLL_USER_DICT` a copy of
 //! an SKK user dictionary, `DLL_WORDS` a word table,
 //! and `DLL_EXPLAIN` prints each candidate's score by part. A left context written
@@ -79,6 +82,22 @@ fn main() {
     if let Some(v) = env("DLL_EVIDENCE_FLOOR") {
         config.rank.evidence_floor = Some(v);
     }
+    for (k, f) in [
+        ("DLL_COMPOUND_CACHE", &mut config.rank.compound_cache),
+        ("DLL_LATEST_BONUS", &mut config.rank.latest_bonus),
+        ("DLL_STUDY_WEIGHT", &mut config.rank.study_weight),
+        ("DLL_CACHE_WEIGHT", &mut config.rank.cache_weight),
+    ] {
+        if let Some(v) = env(k) {
+            *f = v;
+        }
+    }
+    if let Some(v) = env("DLL_MAX_RIGHT") {
+        config.rank.max_right = v as usize;
+    }
+    if let Some(v) = env("DLL_MAX_LEFT") {
+        config.rank.max_left = v as usize;
+    }
     let dll = Engine::new(paths(vec![model], words), config.clone());
     let plain = Engine::new(paths(vec![], vec![]), config);
     let (mut cases, mut dll_ok, mut dict_ok) = (0, 0, 0);
@@ -98,12 +117,13 @@ fn main() {
             if std::env::var_os("DLL_EXPLAIN").is_some() && std::rc::Rc::ptr_eq(engine, &dll) {
                 for (t, sc) in state.last_scores() {
                     eprintln!(
-                        "    {t}: evidence {:.2} link {:.2} frequency {:.2} cache {:.2} chosen {:.2} prior {:.2} = {:.2}",
+                        "    {t}: evidence {:.2} link {:.2} frequency {:.2} cache {:.2} chosen {:.2} study {:.2} prior {:.2} = {:.2}",
                         sc.evidence,
                         sc.link,
                         sc.frequency,
                         sc.cache,
                         sc.chosen,
+                        sc.study,
                         sc.prior,
                         sc.weighted(&engine.weights())
                     );
@@ -116,7 +136,12 @@ fn main() {
                 .map(|c| c.text)
                 .collect()
         };
-        let (a, b) = (show(&dll), show(&plain));
+        let a = show(&dll);
+        let b = if std::env::var_os("DLL_NO_PLAIN").is_some() {
+            Vec::new()
+        } else {
+            show(&plain)
+        };
         let mark = |v: &[String]| match expected {
             Some(e) if v.first().map(String::as_str) == Some(e) => "o",
             Some(_) => "x",

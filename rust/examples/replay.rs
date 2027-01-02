@@ -22,6 +22,10 @@
 //! `DLL_STUDY_WEIGHT` overrides the bonus of the study part, `DLL_RECENT`
 //! the characters of history each window keeps, `DLL_CONTEXT` the
 //! characters before the cursor the cache counts.
+//! `DLL_COMPOUND_CACHE` and `DLL_LATEST_BONUS` override those rank
+//! weights. `DLL_MISTAKE_PCT` makes the simulated DLL user plain-commit
+//! the first candidate with that probability even when it is wrong, to
+//! measure how much learning from plain commits can hurt.
 //! `DLL_REPLAY_DIFF` prints, on stderr, each conversion where the arms
 //! disagree on whether the word came first, with each arm's place for it.
 
@@ -192,6 +196,7 @@ struct Dll {
     /// least the last [`BEFORE_CHARS`] characters).
     before: String,
     dir: PathBuf,
+    mistakes: u64,
 }
 
 impl Dll {
@@ -229,6 +234,17 @@ impl Dll {
         if let Some(w) = std::env::var("DLL_STUDY_WEIGHT").ok().and_then(|v| v.parse().ok()) {
             config.rank.study_weight = w;
         }
+        for (k, f) in [
+            ("DLL_COMPOUND_CACHE", &mut config.rank.compound_cache),
+            ("DLL_CACHE_WEIGHT", &mut config.rank.cache_weight),
+            ("DLL_LATEST_BONUS", &mut config.rank.latest_bonus),
+            ("DLL_DISCOUNT", &mut config.rank.frequency_discount),
+            ("DLL_PRIOR", &mut config.rank.prior_weight),
+        ] {
+            if let Some(v) = std::env::var(k).ok().and_then(|v| v.parse().ok()) {
+                *f = v;
+            }
+        }
         if let Some(n) = std::env::var("DLL_RECENT").ok().and_then(|v| v.parse().ok()) {
             config.recent_chars = n;
         }
@@ -262,6 +278,7 @@ impl Dll {
             state,
             before: String::new(),
             dir,
+            mistakes: 0,
         }
     }
 
@@ -300,6 +317,19 @@ impl Arm for Dll {
             self.state.reset();
             return None;
         };
+        // DLL_MISTAKE_PCT: with this probability (deterministic), the user
+        // plain-commits the first candidate even when it is wrong.
+        if i > 0 {
+            if let Some(pct) = std::env::var("DLL_MISTAKE_PCT").ok().and_then(|v| v.parse::<u64>().ok()) {
+                self.mistakes += 1;
+                if (self.mistakes.wrapping_mul(2654435761) >> 16) % 100 < pct {
+                    self.state.process_keys("C-j");
+                    let out = self.state.take_output().unwrap_or_default();
+                    self.push_before(&out);
+                    return Some((i, out));
+                }
+            }
+        }
         // Space down to it, as a user would: one at a time over the first
         // few, then a page at a time, then the key of its place in the page.
         let page_start = self.state.page_start() as usize;
