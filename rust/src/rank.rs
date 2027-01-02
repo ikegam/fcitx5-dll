@@ -55,10 +55,20 @@ pub struct RankOptions {
     /// 強い石 never occurs where 強い意志 does. At -4 the 5,000 conversions
     /// generated from Wikinews and Wikibooks gain 52 and the hand-checked
     /// ones lose none; at 0 and -1 the first gain more but those lose four.
-    /// `None` chooses by the base model: -3 when it knows how many
-    /// characters follow each history (the evidence is better calibrated
-    /// then), -4 when it does not.
+    /// `None` is -4. It used to be -3 when the base model knows how many
+    /// characters follow each history, on the theory that the evidence is
+    /// better calibrated then; measured on held-out conversions from
+    /// power-systems text and from Wikinews and Wikibooks, -4 was better
+    /// on both, and the hand-checked conversions lose none either way.
     pub evidence_floor: Option<f64>,
+    /// The most the word-link table can add, in nats. The link score is an
+    /// association, log P(next | word, particle) - log P(next | particle),
+    /// and for a next word that is rare after the particle in general but
+    /// was seen once or twice after this word it explodes: エンドンさんは
+    /// gave 刀自 +13.4 over 当時, コーナーで gave 選好 +11.2 over 先行.
+    /// Beyond a few nats that is sparsity, not evidence, the same reason
+    /// the context evidence has a floor.
+    pub link_cap: f64,
 }
 
 impl Default for RankOptions {
@@ -78,6 +88,7 @@ impl Default for RankOptions {
             neural_weight: 0.5,
             neural_only: false,
             evidence_floor: None,
+            link_cap: 3.0,
         }
     }
 }
@@ -283,9 +294,7 @@ pub fn scores(
     }
     let best_neural = ctx.neural.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     let right = head(ctx.right, opts.max_right);
-    let floor = opts
-        .evidence_floor
-        .unwrap_or(if lm.has_continuations() { -3.0 } else { -4.0 });
+    let floor = opts.evidence_floor.unwrap_or(-4.0);
     let weight = 1.0 - opts.frequency_discount;
     let words = words.filter(|w| !w.is_empty());
     let frequency = |word: &str| -> f64 {
@@ -348,6 +357,7 @@ pub fn scores(
                     t.evidence(f, &next)
                 });
                 let link = if split { link.max(0.0) } else { link };
+                let link = link.min(opts.link_cap);
                 // SKK marks where the word starts: ask how words start
                 // after this context, when the table knows.
                 let into = || match ctx.heads {
