@@ -202,6 +202,9 @@ impl Dll {
             name.replace('+', "-")
         ));
         std::fs::create_dir_all(&dir).unwrap();
+        if let Ok(w) = std::env::var("DLL_WEIGHTS") {
+            std::fs::copy(w, dir.join("weights.txt")).unwrap();
+        }
         std::fs::write(
             dir.join("dictionary_list"),
             format!(
@@ -215,6 +218,14 @@ impl Dll {
             study_first,
             ..Config::default()
         };
+        for (k, f) in [
+            ("DLL_DOMAIN_K", &mut config.rank.domain_hits),
+            ("DLL_DOMAIN_FREQ", &mut config.rank.domain_frequency),
+        ] {
+            if let Some(v) = std::env::var(k).ok().and_then(|v| v.parse().ok()) {
+                *f = v;
+            }
+        }
         if let Some(w) = std::env::var("DLL_STUDY_WEIGHT").ok().and_then(|v| v.parse().ok()) {
             config.rank.study_weight = w;
         }
@@ -340,6 +351,9 @@ fn main() {
     let lister = || {
         let dir = std::env::temp_dir().join(format!("dll-replay-{}-plain", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
+        if let Ok(w) = std::env::var("DLL_WEIGHTS") {
+            std::fs::copy(w, dir.join("weights.txt")).unwrap();
+        }
         std::fs::write(
             dir.join("dictionary_list"),
             format!("type=file,file={dict},mode=readonly\n"),

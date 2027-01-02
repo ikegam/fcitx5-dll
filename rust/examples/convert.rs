@@ -39,6 +39,12 @@ fn main() {
             dir.display()
         );
     }
+    if let Ok(w) = std::env::var("DLL_WEIGHTS") {
+        std::fs::copy(w, dir.join("weights.txt")).unwrap();
+    }
+    if let Ok(c) = std::env::var("DLL_CHOICES") {
+        std::fs::copy(c, dir.join("choices.txt")).unwrap();
+    }
     list += &format!("type=file,file={dict},mode=readonly\n");
     std::fs::write(dir.join("dictionary_list"), list).unwrap();
     let words: Vec<PathBuf> = std::env::var_os("DLL_WORDS")
@@ -63,6 +69,12 @@ fn main() {
     }
     if let Some(v) = env("DLL_PRIOR") {
         config.rank.prior_weight = v;
+    }
+    if let Some(v) = env("DLL_DOMAIN_K") {
+        config.rank.domain_hits = v;
+    }
+    if let Some(v) = env("DLL_DOMAIN_FREQ") {
+        config.rank.domain_frequency = v;
     }
     if let Some(v) = env("DLL_EVIDENCE_FLOOR") {
         config.rank.evidence_floor = Some(v);
