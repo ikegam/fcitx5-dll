@@ -141,6 +141,10 @@ FCITX_CONFIGURATION(
     Option<bool> windowText{
         this, "WindowText",
         _("Count words the active window shows (needs accessibility on)"),
+        false};
+    Option<bool> studyFirst{
+        this, "StudyFirst",
+        _("Learn skk-study associations from first-candidate commits too"),
         false};);
 
 class DllIMEngine;
